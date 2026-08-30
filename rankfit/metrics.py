@@ -1,0 +1,265 @@
+"""
+Core metric calculations for RankFit.
+
+Both metrics operate on a sequence of event rates, one per ordered bin,
+where bin 0 represents the highest-scored segment.
+"""
+
+from typing import List, NamedTuple, Optional, Sequence
+
+import numpy as np
+import numpy.typing as npt
+from scipy import stats
+
+
+class Violation(NamedTuple):
+    """One adjacent ranking inversion.
+
+    Attribute access such as ``violation.magnitude`` is recommended. The object
+    remains tuple-compatible, so indexing and unpacking also work.
+    """
+
+    bin_i: int
+    bin_j: int
+    rate_i: float
+    rate_j: float
+    magnitude: float
+
+
+def calculate_rankfit_v(
+    event_rates: npt.ArrayLike,
+    violations: Optional[Sequence[Violation]] = None,
+) -> float:
+    """
+    Calculate RankFit-V (Violation Score).
+
+    Detects and quantifies segments where a higher-scored bin has a lower
+    actual event rate than a lower-scored bin. Violations are penalised
+    proportionally to their magnitude relative to the total event rate range.
+
+    Parameters
+    ----------
+    event_rates : array-like of shape (n_bins,)
+        Actual event rate for each bin, ordered from highest-scored (index 0)
+        to lowest-scored (index n-1).
+    violations : list of tuples, optional
+        Pre-computed violations as returned by ``find_violations()``.
+        If None, violations are computed internally.
+
+    Returns
+    -------
+    float
+        RankFit-V score in [0, 1]. Higher is better.
+        1.0 = perfectly monotonic ordering, no violations.
+        0.0 = maximum possible violation magnitude.
+
+    Examples
+    --------
+    >>> calculate_rankfit_v([0.10, 0.09, 0.08, 0.07, 0.06])
+    1.0
+    >>> round(calculate_rankfit_v([0.10, 0.08, 0.09, 0.07, 0.06]), 4)
+    0.75
+    """
+    event_rates = np.asarray(event_rates, dtype=float)
+
+    if np.isnan(event_rates).any():
+        raise ValueError(
+            "`event_rates` contains NaN. This usually means one or more bins "
+            "were empty. Remove empty bins or use fewer bins before scoring."
+        )
+
+    if len(event_rates) < 2:
+        return 1.0
+
+    total_range = float(np.max(event_rates) - np.min(event_rates))
+
+    if total_range == 0.0:
+        return 1.0
+
+    if violations is None:
+        violations = find_violations(event_rates)
+
+    total_violation = sum(v[4] for v in violations)
+    return float(max(0.0, 1.0 - (total_violation / total_range)))
+
+
+def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:
+    """
+    Calculate RankFit-T (Trend Score).
+
+    Measures global monotonic consistency between bin order and event rates
+    using Kendall's rank correlation coefficient (tau).
+
+    The bin index vector is negated before computing tau so that a perfectly
+    decreasing event rate sequence (bin 0 highest, bin n-1 lowest) yields
+    tau = +1, which maps to RankFit-T = 1.0.
+
+    Parameters
+    ----------
+    event_rates : array-like of shape (n_bins,)
+        Actual event rate for each bin, ordered from highest-scored (index 0)
+        to lowest-scored (index n-1).
+
+    Returns
+    -------
+    float
+        RankFit-T score in [0, 1]. Higher is better.
+        1.0 = perfectly decreasing trend.
+        0.5 = no discernible trend.
+        0.0 = perfectly increasing trend (worst possible).
+
+    Examples
+    --------
+    >>> calculate_rankfit_t([0.10, 0.09, 0.08, 0.07, 0.06])
+    1.0
+    >>> rates = [0.80, 0.90, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.15, 0.10]
+    >>> round(calculate_rankfit_t(rates), 3)
+    0.978
+    """
+    event_rates = np.asarray(event_rates, dtype=float)
+
+    if np.isnan(event_rates).any():
+        raise ValueError(
+            "`event_rates` contains NaN. This usually means one or more bins "
+            "were empty. Remove empty bins or use fewer bins before scoring."
+        )
+
+    if len(event_rates) < 2:
+        return 1.0
+
+    # Negate bin indices so that descending event rates produce tau = +1.
+    # Without negation a perfect model gives tau = -1 -> RankFit-T = 0.
+    bin_indices = -np.arange(len(event_rates), dtype=float)
+    tau, _ = stats.kendalltau(bin_indices, event_rates)
+
+    if np.isnan(tau):
+        return 0.5
+
+    return float((tau + 1.0) / 2.0)
+
+
+def find_violations(event_rates: npt.ArrayLike) -> List[Violation]:
+    """
+    Identify all ranking violations in an event rate sequence.
+
+    A violation occurs at position k when ``event_rates[k+1] > event_rates[k]``,
+    i.e. a lower-scored bin has a higher event rate than a higher-scored bin.
+
+    Parameters
+    ----------
+    event_rates : array-like of shape (n_bins,)
+        Event rates ordered from highest-scored bin (index 0) to lowest-scored.
+
+    Returns
+    -------
+    list of Violation
+        Each is a ``Violation(bin_i, bin_j, rate_i, rate_j, magnitude)``
+        namedtuple where ``bin_i < bin_j`` and ``rate_j > rate_i``. This behaves
+        like the old 5-tuple for indexing and unpacking.
+
+    Examples
+    --------
+    >>> v = find_violations([0.10, 0.08, 0.09, 0.07, 0.06])[0]
+    >>> (v.bin_i, v.bin_j, v.rate_i, v.rate_j, round(v.magnitude, 4))
+    (1, 2, 0.08, 0.09, 0.01)
+    """
+    event_rates = np.asarray(event_rates, dtype=float)
+    violations = []
+    for i in range(len(event_rates) - 1):
+        diff = float(event_rates[i + 1] - event_rates[i])
+        if diff > 0:
+            violations.append(
+                Violation(
+                    i, i + 1, float(event_rates[i]), float(event_rates[i + 1]), diff
+                )
+            )
+    return violations
+
+
+def violation_pvalue(
+    pos_high: int,
+    n_high: int,
+    pos_low: int,
+    n_low: int,
+) -> float:
+    """
+    One-sided p-value that a lower-scored bin's event rate genuinely exceeds a
+    higher-scored bin's, rather than differing by chance.
+
+    Uses Fisher's exact test on the 2x2 table of (positive, negative) counts,
+    which is valid for the small per-bin counts that arise at fine granularity
+    (where a normal approximation would be unreliable).
+
+    Parameters
+    ----------
+    pos_high, n_high : int
+        Positive count and total count in the higher-scored bin.
+    pos_low, n_low : int
+        Positive count and total count in the lower-scored bin.
+
+    Returns
+    -------
+    float
+        p-value in [0, 1]. Small values mean the violation is unlikely to be
+        noise. Returns 1.0 if either bin is empty.
+
+    Examples
+    --------
+    >>> round(violation_pvalue(5, 100, 30, 100), 4)   # 5% vs 30%: clearly real
+    0.0
+    >>> round(violation_pvalue(1, 3, 2, 3), 4)        # 33% vs 67% on 3 each: noise
+    0.5
+    """
+    if n_high <= 0 or n_low <= 0:
+        return 1.0
+    table = [
+        [int(pos_high), int(n_high) - int(pos_high)],
+        [int(pos_low), int(n_low) - int(pos_low)],
+    ]
+    _, p = stats.fisher_exact(table, alternative="less")
+    return float(p)
+
+
+def benjamini_hochberg(
+    p_values: npt.ArrayLike,
+) -> npt.NDArray[np.float64]:
+    """
+    Benjamini–Hochberg adjusted p-values for multiple-comparison control.
+
+    When many adjacent-bin violation tests are run at once (e.g. 99 tests at
+    percentile granularity), a raw ``p < alpha`` threshold produces a
+    predictable number of false positives by chance alone. The BH procedure
+    controls the false discovery rate under the usual independence or positive-
+    dependence assumptions. Adjacent-bin tests share observations through a
+    common bin, so users requiring formal guarantees under arbitrary dependence
+    should consider a more conservative procedure or application-specific
+    simulation.
+
+    Parameters
+    ----------
+    p_values : array-like of shape (m,)
+        Raw p-values from ``m`` tests.
+
+    Returns
+    -------
+    numpy.ndarray of shape (m,)
+        Adjusted p-values in the original order, each in [0, 1]. Compare
+        these against your significance level.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> np.round(benjamini_hochberg([0.01, 0.04, 0.03, 0.60]), 4)
+    array([0.04  , 0.0533, 0.0533, 0.6   ])
+    """
+    p = np.asarray(p_values, dtype=float)
+    m = p.size
+    if m == 0:
+        return p.copy()
+    order = np.argsort(p)
+    scaled = p[order] * m / np.arange(1, m + 1)
+    # Enforce monotone non-decreasing adjusted values (from the top down).
+    scaled = np.minimum.accumulate(scaled[::-1])[::-1]
+    adjusted = np.empty(m, dtype=float)
+    adjusted[order] = np.clip(scaled, 0.0, 1.0)
+    return adjusted
