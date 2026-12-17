@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --series: #257de0; --rise: #f18a59; --accent: #1b64be;
+  --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --chip-ink: #191919; --hl: #cce3fd;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series: #338ced; --accent: #84b9f3; --hl: #0e3d7e; --chip-ink: #efefef;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --series: #338ced; --accent: #84b9f3; --hl: #0e3d7e; --chip-ink: #efefef;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+.sub { color: var(--ink-2); margin: 0 0 16px; }
+.panel { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.label { color: var(--ink-2); font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; margin-right: 2px; }
+select, input[type=number], input[type=search], button {
+  font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 4px 8px; }
+input[type=number] { width: 72px; }
+button { cursor: pointer; }
+button[aria-pressed=true] { background: var(--hl); border-color: var(--accent); }
+.dir { min-width: 34px; }
+.seg button { border-radius: 0; }
+.seg button:first-child { border-radius: 6px 0 0 6px; }
+.seg button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px;
+  border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--chip-ink);
+  border: 1px solid var(--border); white-space: nowrap; }
+.chip i { font-style: normal; width: 10px; height: 10px; border-radius: 50%;
+  display: inline-block; }
+.s-ok i { background: var(--good); } .s-check i { background: var(--warn); }
+.s-flag i { background: var(--serious); }
+.s-warning i, .s-error i { background: var(--critical); }
+.filters .chip { cursor: pointer; padding: 3px 10px; }
+.filters .chip[aria-pressed=false] { opacity: .45; text-decoration: line-through; }
+.count { color: var(--ink-2); }
+.grid { display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px; scroll-margin-top: 16px; }
+.card.hl { outline: 2px solid var(--accent); }
+.card header { display: flex; align-items: center; gap: 8px; }
+.card h3 { margin: 0; font-size: 15px; flex: 1; }
+.rank { color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px;
+  margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+.stats div { display: flex; flex-direction: column; }
+.stats span { color: var(--ink-2); font-size: 11px; }
+.stats b { font-size: 13px; font-weight: 600; }
+.reason { color: var(--ink-2); font-size: 12px; min-height: 1.4em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick { display: flex; align-items: center; gap: 4px; font-size: 12px;
+  color: var(--ink-2); cursor: pointer; }
+svg text { fill: var(--ink-2); font-size: 10px; }
+.bin { cursor: default; }
+.bin:hover rect.v { opacity: .8; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.tablewrap { overflow-x: auto; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: right;
+  white-space: nowrap; }
+th { color: var(--ink-2); font-weight: 600; cursor: pointer; position: sticky; top: 0;
+  background: var(--surface); }
+th:nth-child(-n+4), td:nth-child(-n+4) { text-align: left; }
+td a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+#tip { position: fixed; pointer-events: none; background: var(--surface);
+  color: var(--ink); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18);
+  display: none; z-index: 10; max-width: 280px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.note { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
+details summary { cursor: pointer; font-weight: 600; }
+.empty { color: var(--ink-2); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="title"></h1>
+<p class="sub" id="sub"></p>
+
+<section class="panel" aria-label="Sort and filter">
+  <div class="bar">
+    <div class="group" id="sorts"><span class="label">Sort by</span></div>
+  </div>
+  <div class="bar" style="margin-top:10px">
+    <div class="group filters" id="statusFilter"><span class="label">Status</span></div>
+    <div class="group"><span class="label">Min AUC</span>
+      <input type="number" id="minAuc" step="0.01" min="0" max="1" placeholder="any"></div>
+    <div class="group"><input type="search" id="search" placeholder="Model name"></div>
+    <div class="group"><label class="pick"><input type="checkbox" id="onlyPicked">
+      Shortlist only (<span id="nPicked">0</span>)</label>
+      <button id="clearPicked">Clear</button></div>
+    <div class="group"><label class="pick"><input type="checkbox" id="sameScale" checked>
+      Same y-scale</label></div>
+    <div class="group seg"><button id="vCards" aria-pressed="true">Cards</button><button
+      id="vTable" aria-pressed="false">Table</button></div>
+  </div>
+</section>
+
+<details class="panel" id="tradeoff" open>
+  <summary>Trade-off view</summary>
+  <div class="bar" style="margin:10px 0 6px">
+    <div class="group"><span class="label">X</span><select id="sx"></select></div>
+    <div class="group"><span class="label">Y</span><select id="sy"></select></div>
+    <button id="pickFront">Shortlist the frontier</button>
+    <div class="legend" id="scLegend"></div>
+  </div>
+  <svg id="scatter" viewBox="0 0 900 340" width="100%" role="img"
+       aria-label="Scatter plot of the selected metrics, one dot per model"></svg>
+  <p class="note">Ringed and labeled models are on the frontier: no other shown model is at
+    least as good on both axes and better on one. Click a dot to open its chart.</p>
+</details>
+
+<p class="count" id="count"></p>
+<div id="cards" class="grid"></div>
+<div id="tableView" class="panel tablewrap" hidden></div>
+<div id="tip" role="tooltip"></div>
+</main>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const META = DATA.meta, MODELS = DATA.models;
+const STATUS = {
+  ok: {label: "ok", rank: 0, icon: "✓"}, check: {label: "check", rank: 1, icon: "◆"},
+  flag: {label: "flag", rank: 2, icon: "▲"}, warning: {label: "warning", rank: 3, icon: "!"},
+  error: {label: "error", rank: 4, icon: "✕"},
+};
+const pct = c => `${+(c * 100).toFixed(4)}%`;
+const f0 = v => v == null ? "–" : Math.round(v).toLocaleString();
+const f1 = v => v == null ? "–" : v.toFixed(1);
+const f2x = v => v == null ? "–" : v.toFixed(2) + "×";
+const f3 = v => v == null ? "–" : v.toFixed(3);
+
+// Metric catalog: better = which direction is good.
+const METRICS = [];
+if (META.weights) METRICS.push({key: "expected", label: "Expected churners",
+  get: m => m.expected, fmt: f1, better: "high"});
+for (const c of META.cutoffs) {
+  METRICS.push({key: "ev" + c, label: `Churners at ${pct(c)}`,
+    get: m => m.events[c], fmt: f0, better: "high"});
+  METRICS.push({key: "lift" + c, label: `Lift at ${pct(c)}`,
+    get: m => m.lift[c], fmt: f2x, better: "high"});
+}
+METRICS.push(
+  {key: "status", label: "Status (fewest problems first)",
+    get: m => STATUS[m.status].rank, fmt: (v, m) => m.status, better: "low"},
+  {key: "auc", label: "AUC", get: m => m.auc, fmt: f3, better: "high"},
+  {key: "v", label: "RankFit-V", get: m => m.v, fmt: f3, better: "high"},
+  {key: "t", label: "RankFit-T", get: m => m.t, fmt: f3, better: "high"},
+  {key: "bump", label: "Largest rise (pp)", get: m => m.max_bump_pp,
+    fmt: v => v == null ? "–" : v ? v.toFixed(2) : "none", better: "low"},
+  {key: "first", label: "First rise (later is better)",
+    get: m => m.bins.length ? (m.first_rise ?? Infinity) : null,
+    fmt: (v, m) => m.first_rise ? `${m.first_rise}→${m.first_rise + 1}` : (m.bins.length ? "none" : "–"),
+    better: "high"},
+  {key: "name", label: "Name", get: m => m.name, fmt: v => v, better: "low"},
+);
+const BY = Object.fromEntries(METRICS.map(m => [m.key, m]));
+
+// ---- state
+const firstCut = META.cutoffs[0];
+const state = {
+  sorts: [
+    {key: META.weights ? "expected" : "ev" + META.cutoffs[META.cutoffs.length - 1], dir: "best"},
+    {key: "status", dir: "best"}, {key: "v", dir: "best"}],
+  statuses: new Set(Object.keys(STATUS)), minAuc: null, q: "", onlyPicked: false,
+  picked: new Set(), view: "cards", same: true,
+  sx: META.weights ? "expected" : "ev" + firstCut, sy: "v",
+};
+
+// ---- header
+document.getElementById("title").textContent = META.title;
+const cutText = META.cutoffs.map(c => META.weights
+  ? `${pct(c)} (${Math.round(META.weights[c] * 100)}% of campaigns)` : pct(c)).join(", ");
+document.getElementById("sub").textContent =
+  `${MODELS.length} models · ${META.rows.toLocaleString()} members · ` +
+  `base rate ${META.base_rate == null ? "–" : (META.base_rate * 100).toFixed(2) + "%"} · ` +
+  `${META.n_bins} bins · cutoffs ${cutText}`;
+
+// ---- controls
+const sortBox = document.getElementById("sorts");
+state.sorts.forEach((s, i) => {
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", `Sort key ${i + 1}`);
+  if (i > 0) sel.add(new Option("(none)", ""));
+  for (const m of METRICS) sel.add(new Option(m.label, m.key));
+  sel.value = s.key;
+  const dir = document.createElement("button");
+  dir.className = "dir";
+  const paint = () => { dir.textContent = s.dir === "best" ? "best ↓" : "worst ↓";
+    dir.title = s.dir === "best" ? "Best values first" : "Worst values first"; };
+  paint();
+  sel.onchange = () => { s.key = sel.value; render(); };
+  dir.onclick = () => { s.dir = s.dir === "best" ? "worst" : "best"; paint(); render(); };
+  if (i) { const t = document.createElement("span"); t.className = "label";
+    t.textContent = "then"; sortBox.append(t); }
+  sortBox.append(sel, dir);
+});
+const statusBox = document.getElementById("statusFilter");
+for (const [k, s] of Object.entries(STATUS)) {
+  const n = MODELS.filter(m => m.status === k).length;
+  if (!n) continue;
+  const b = document.createElement("button");
+  b.className = `chip s-${k}`; b.setAttribute("aria-pressed", "true");
+  b.innerHTML = `<i></i>${s.icon} ${s.label} <span class="count">${n}</span>`;
+  b.onclick = () => { const on = state.statuses.has(k);
+    on ? state.statuses.delete(k) : state.statuses.add(k);
+    b.setAttribute("aria-pressed", String(!on)); render(); };
+  statusBox.append(b);
+}
+const $ = id => document.getElementById(id);
+$("minAuc").oninput = e => { const v = parseFloat(e.target.value);
+  state.minAuc = Number.isFinite(v) ? v : null; render(); };
+$("search").oninput = e => { state.q = e.target.value.trim().toLowerCase(); render(); };
+$("onlyPicked").onchange = e => { state.onlyPicked = e.target.checked; render(); };
+$("clearPicked").onclick = () => { state.picked.clear(); render(); };
+$("sameScale").onchange = e => { state.same = e.target.checked; render(); };
+$("vCards").onclick = () => setView("cards");
+$("vTable").onclick = () => setView("table");
+function setView(v) { state.view = v; $("vCards").setAttribute("aria-pressed", v === "cards");
+  $("vTable").setAttribute("aria-pressed", v === "table"); render(); }
+for (const [id, key] of [["sx", "sx"], ["sy", "sy"]]) {
+  const sel = $(id);
+  for (const m of METRICS) if (m.key !== "name" && m.key !== "status") sel.add(new Option(m.label, m.key));
+  sel.value = state[key];
+  sel.onchange = () => { state[key] = sel.value; render(); };
+}
+$("pickFront").onclick = () => { frontier(visible()).forEach(m => state.picked.add(m.name)); render(); };
+
+// ---- logic
+function visible() {
+  return MODELS.filter(m => state.statuses.has(m.status)
+    && (state.minAuc == null || (m.auc != null && m.auc >= state.minAuc))
+    && (!state.q || m.name.toLowerCase().includes(state.q))
+    && (!state.onlyPicked || state.picked.has(m.name)));
+}
+function compare(a, b) {
+  for (const s of state.sorts) {
+    if (!s.key) continue;
+    const m = BY[s.key], va = m.get(a), vb = m.get(b);
+    if (va == null || vb == null) { if (va == null && vb == null) continue; return va == null ? 1 : -1; }
+    if (va === vb) continue;
+    let d = typeof va === "string" ? va.localeCompare(vb) : (va < vb ? -1 : 1);
+    if (m.better === "high") d = -d;
+    if (s.dir === "worst") d = -d;
+    return d;
+  }
+  return 0;
+}
+function score(m, metric) { const v = metric.get(m);
+  return v == null ? null : (metric.better === "high" ? v : -v); }
+function frontier(list) {
+  const X = BY[state.sx], Y = BY[state.sy];
+  const pts = list.map(m => [m, score(m, X), score(m, Y)]).filter(p => p[1] != null && p[2] != null);
+  return pts.filter(([, x, y]) => !pts.some(([, x2, y2]) =>
+    x2 >= x && y2 >= y && (x2 > x || y2 > y))).map(p => p[0]);
+}
+
+// ---- tooltip
+const tip = $("tip");
+function showTip(html, ev) { tip.innerHTML = html; tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px"; }
+function hideTip() { tip.style.display = "none"; }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+// ---- lift chart (SVG)
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e; }
+function liftChart(m, ymax) {
+  const W = 260, H = 130, L = 26, R = 6, T = 14, B = 16;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img",
+    "aria-label": `Lift by bin for ${m.name}`});
+  const n = m.bins.length, pw = W - L - R, ph = H - T - B;
+  const top = ymax ?? Math.max(1.2, ...m.bins.map(b => b.lift || 0)) * 1.08;
+  const yv = v => T + ph - (v / top) * ph;
+  const step = top > 6 ? Math.ceil(top / 3) : top > 2.5 ? 1 : 0.5;
+  for (let v = 0; v <= top; v += step) {
+    el("line", {x1: L, x2: W - R, y1: yv(v), y2: yv(v), stroke: "var(--grid)", "stroke-width": 1}, svg);
+    el("text", {x: L - 4, y: yv(v) + 3, "text-anchor": "end"}, svg).textContent = `${+v.toFixed(1)}×`;
+  }
+  const bw = pw / n;
+  m.bins.forEach((b, i) => {
+    const g = el("g", {class: "bin", tabindex: 0}, svg);
+    const h = Math.max(0, yv(0) - yv(b.lift || 0)), x = L + i * bw + 1, w = Math.max(1, bw - 2);
+    const r = Math.min(2, w / 2, h);
+    const y0 = yv(0), y1 = y0 - h;
+    el("path", {class: "v", fill: b.rise ? "var(--rise)" : "var(--series)",
+      d: h > 0 ? `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`
+               : `M${x},${y0}H${x + w}`}, g);
+    el("rect", {x: L + i * bw, y: T, width: bw, height: ph, fill: "transparent"}, g);
+    const html = `<b>${esc(m.name)} · bin ${i + 1}</b><br>Lift ${f2x(b.lift)} · churn ${(b.rate * 100).toFixed(2)}%`
+      + `<br>${b.events.toLocaleString()} of ${b.n.toLocaleString()} members`
+      + (b.rise ? `<br><b>Rise</b> from bin ${i}` : "");
+    g.addEventListener("mousemove", e => showTip(html, e));
+    g.addEventListener("mouseleave", hideTip);
+    g.addEventListener("focus", e => { const r = g.getBoundingClientRect();
+      showTip(html, {clientX: r.right, clientY: r.top}); });
+    g.addEventListener("blur", hideTip);
+  });
+  el("line", {x1: L, x2: W - R, y1: yv(1), y2: yv(1), stroke: "var(--ink-2)",
+    "stroke-dasharray": "3 3", "stroke-width": 1}, svg);
+  el("line", {x1: L, x2: W - R, y1: yv(0), y2: yv(0), stroke: "var(--axis)", "stroke-width": 1}, svg);
+  for (const c of META.cutoffs) {
+    const x = L + c * pw;
+    el("line", {x1: x, x2: x, y1: T - 2, y2: yv(0), stroke: "var(--ink)", "stroke-width": 1,
+      "stroke-dasharray": "2 2", opacity: 0.55}, svg);
+    el("text", {x, y: T - 4, "text-anchor": "middle"}, svg).textContent = pct(c);
+  }
+  el("text", {x: L + bw / 2, y: H - 3, "text-anchor": "middle"}, svg).textContent = "1";
+  el("text", {x: W - R - bw / 2, y: H - 3, "text-anchor": "middle"}, svg).textContent = String(n);
+  return svg;
+}
+
+// ---- cards
+const statusChip = s => `<span class="chip s-${s}"><i></i>${STATUS[s].icon} ${STATUS[s].label}</span>`;
+function card(m, rank, ymax) {
+  const d = document.createElement("article");
+  d.className = "card"; d.id = "m-" + m.name;
+  const stats = [];
+  if (META.weights) stats.push(["Expected", f1(m.expected)]);
+  for (const c of META.cutoffs) stats.push([`At ${pct(c)}`,
+    m.events[c] == null ? "–" : `${f0(m.events[c])} · ${f2x(m.lift[c])}`]);
+  stats.push(["AUC", f3(m.auc)], ["V", f3(m.v)], ["T", f3(m.t)],
+    ["Largest rise", m.max_bump_pp == null ? "–" : m.max_bump_pp ? `${m.max_bump_pp.toFixed(2)} pp` : "none"]);
+  d.innerHTML = `<header><span class="rank">#${rank}</span><h3>${esc(m.name)}</h3>${statusChip(m.status)}</header>
+    <div class="stats">${stats.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+    <div class="reason" title="${esc(m.reason + (m.notes ? " | " + m.notes : ""))}">${esc(m.reason || (m.notes ? "Note: " + m.notes : ""))}</div>`;
+  if (m.bins.length) d.append(liftChart(m, ymax));
+  const lab = document.createElement("label"); lab.className = "pick";
+  const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = state.picked.has(m.name);
+  cb.onchange = () => { cb.checked ? state.picked.add(m.name) : state.picked.delete(m.name);
+    $("nPicked").textContent = state.picked.size; if (state.onlyPicked) render(); };
+  lab.append(cb, " Shortlist"); d.append(lab);
+  return d;
+}
+
+// ---- table
+function table(list) {
+  const cols = [
+    {h: "#", v: (m, i) => i + 1}, {h: "", v: m => `<input type="checkbox" data-n="${esc(m.name)}" ${state.picked.has(m.name) ? "checked" : ""} aria-label="Shortlist ${esc(m.name)}">`},
+    {h: "Model", k: "name", v: m => `<a data-go="${esc(m.name)}">${esc(m.name)}</a>`},
+    {h: "Status", k: "status", v: m => statusChip(m.status)},
+    ...METRICS.filter(x => !["name", "status"].includes(x.key))
+      .map(x => ({h: x.label.replace(" (later is better)", ""), k: x.key, v: m => x.fmt(x.get(m), m)})),
+  ];
+  const head = cols.map(c => `<th ${c.k ? `data-k="${c.k}" title="Sort by this column"` : ""}>${c.h}${state.sorts[0].key === c.k ? " ↓" : ""}</th>`).join("");
+  const rows = list.map((m, i) => `<tr>${cols.map(c => `<td>${c.v(m, i)}</td>`).join("")}</tr>`).join("");
+  const box = $("tableView");
+  box.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  box.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => {
+    const k = th.dataset.k;
+    if (state.sorts[0].key === k) state.sorts[0].dir = state.sorts[0].dir === "best" ? "worst" : "best";
+    else { state.sorts.unshift({key: k, dir: "best"}); state.sorts.length = 3; }
+    syncSortControls(); render(); });
+  box.querySelectorAll("input[data-n]").forEach(cb => cb.onchange = () => {
+    cb.checked ? state.picked.add(cb.dataset.n) : state.picked.delete(cb.dataset.n);
+    $("nPicked").textContent = state.picked.size; });
+  box.querySelectorAll("a[data-go]").forEach(a => a.onclick = () => go(a.dataset.go));
+}
+function syncSortControls() {
+  const sels = sortBox.querySelectorAll("select"), dirs = sortBox.querySelectorAll("button.dir");
+  state.sorts.forEach((s, i) => { sels[i].value = s.key || "";
+    dirs[i].textContent = s.dir === "best" ? "best ↓" : "worst ↓"; });
+}
+function go(name) {
+  if (state.view !== "cards") setView("cards");
+  const c = document.getElementById("m-" + name);
+  if (!c) return;
+  c.scrollIntoView({behavior: "smooth", block: "center"});
+  c.classList.add("hl"); setTimeout(() => c.classList.remove("hl"), 1800);
+}
+
+// ---- scatter
+function scatter(list) {
+  const svg = $("scatter"); svg.innerHTML = "";
+  const X = BY[state.sx], Y = BY[state.sy];
+  const W = 900, H = 340, L = 64, R = 20, T = 16, B = 44;
+  const pts = list.filter(m => X.get(m) != null && Y.get(m) != null && isFinite(X.get(m)) && isFinite(Y.get(m)));
+  const legend = $("scLegend");
+  legend.innerHTML = ["ok", "check", "flag"].map(s => `<span>${shapeSvg(s)} ${STATUS[s].label}</span>`).join("")
+    + `<span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="var(--ink)" stroke-width="2"/></svg> frontier</span>`;
+  if (!pts.length) { el("text", {x: W / 2, y: H / 2, "text-anchor": "middle"}, svg).textContent = "No models with both values"; return; }
+  const ext = (f) => { const v = pts.map(f); let lo = Math.min(...v), hi = Math.max(...v);
+    if (lo === hi) { lo -= 1; hi += 1; } const pad = (hi - lo) * 0.06; return [lo - pad, hi + pad]; };
+  const [x0, x1] = ext(X.get), [y0, y1] = ext(Y.get);
+  const xs = v => L + (v - x0) / (x1 - x0) * (W - L - R), ys = v => H - B - (v - y0) / (y1 - y0) * (H - T - B);
+  const ticks = (lo, hi) => { const s = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4)));
+    const st = [1, 2, 5, 10].map(k => k * s).find(k => (hi - lo) / k <= 6);
+    const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) out.push(+v.toFixed(10)); return out; };
+  for (const v of ticks(y0, y1)) { el("line", {x1: L, x2: W - R, y1: ys(v), y2: ys(v), stroke: "var(--grid)"}, svg);
+    el("text", {x: L - 6, y: ys(v) + 3, "text-anchor": "end"}, svg).textContent = +v.toPrecision(4); }
+  for (const v of ticks(x0, x1)) { el("line", {x1: xs(v), x2: xs(v), y1: T, y2: H - B, stroke: "var(--grid)"}, svg);
+    el("text", {x: xs(v), y: H - B + 14, "text-anchor": "middle"}, svg).textContent = +v.toPrecision(4); }
+  el("line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--axis)"}, svg);
+  el("text", {x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle", style: "font-size:12px"}, svg)
+    .textContent = `${X.label} → ${X.better === "high" ? "better" : "worse"}`;
+  el("text", {x: 14, y: (T + H - B) / 2, "text-anchor": "middle", style: "font-size:12px",
+    transform: `rotate(-90 14 ${(T + H - B) / 2})`}, svg)
+    .textContent = `${Y.label} → ${Y.better === "high" ? "better" : "worse"}`;
+  const front = new Set(frontier(pts));
+  for (const m of pts) {
+    const cx = xs(X.get(m)), cy = ys(Y.get(m));
+    const g = el("g", {tabindex: 0, style: "cursor:pointer"}, svg);
+    if (front.has(m)) el("circle", {cx, cy, r: 9, fill: "none", stroke: "var(--ink)", "stroke-width": 2}, g);
+    shape(g, m.status, cx, cy);
+    el("circle", {cx, cy, r: 12, fill: "transparent"}, g);
+    const html = `<b>${esc(m.name)}</b> ${STATUS[m.status].icon} ${m.status}<br>${X.label}: ${X.fmt(X.get(m), m)}<br>${Y.label}: ${Y.fmt(Y.get(m), m)}`;
+    g.addEventListener("mousemove", e => showTip(html, e));
+    g.addEventListener("mouseleave", hideTip);
+    g.addEventListener("click", () => { hideTip(); go(m.name); });
+    g.addEventListener("keydown", e => { if (e.key === "Enter") go(m.name); });
+  }
+  if (front.size <= 14) for (const m of front) {
+    const cx = xs(X.get(m)), cy = ys(Y.get(m));
+    const t = el("text", {x: cx + 12, y: cy - 8, style: "font-size:11px;fill:var(--ink)"}, svg);
+    t.textContent = m.name;
+    if (cx > W - 80) { t.setAttribute("x", cx - 12); t.setAttribute("text-anchor", "end"); }
+  }
+}
+const FILL = {ok: "var(--good)", check: "var(--warn)", flag: "var(--serious)"};
+function shape(g, s, cx, cy) {
+  const f = FILL[s] || "var(--critical)", stroke = "var(--surface)";
+  if (s === "flag") el("path", {d: `M${cx},${cy - 6}L${cx + 6},${cy + 5}L${cx - 6},${cy + 5}Z`, fill: f, stroke, "stroke-width": 1.5}, g);
+  else if (s === "check") el("path", {d: `M${cx},${cy - 6}L${cx + 6},${cy}L${cx},${cy + 6}L${cx - 6},${cy}Z`, fill: f, stroke, "stroke-width": 1.5}, g);
+  else el("circle", {cx, cy, r: 5, fill: f, stroke, "stroke-width": 1.5}, g);
+}
+function shapeSvg(s) { const g = document.createElementNS(NS, "svg");
+  g.setAttribute("width", 14); g.setAttribute("height", 14); shape(g, s, 7, 7); return g.outerHTML; }
+
+// ---- render
+function render() {
+  hideTip();
+  const list = visible().sort(compare);
+  $("nPicked").textContent = state.picked.size;
+  $("count").textContent = `Showing ${list.length} of ${MODELS.length} models, sorted by ` +
+    state.sorts.filter(s => s.key).map(s => `${BY[s.key].label.replace(/ \(.*\)/, "")} (${s.dir})`).join(", then ");
+  scatter(list);
+  const ymax = state.same ? Math.max(1.2, ...list.flatMap(m => m.bins.map(b => b.lift || 0))) * 1.08 : null;
+  const cards = $("cards"), tv = $("tableView");
+  cards.hidden = state.view !== "cards"; tv.hidden = state.view !== "table";
+  if (state.view === "cards") {
+    cards.innerHTML = "";
+    if (!list.length) cards.innerHTML = `<p class="empty">No models match these filters.</p>`;
+    list.forEach((m, i) => cards.append(card(m, i + 1, ymax)));
+  } else table(list);
+}
+render();
+</script>
+</body>
+</html>

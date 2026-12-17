@@ -31,4 +31,5 @@ htmlcov/
 
 # Generated lift chart report
 review.html
+gallery.html
 thresholds.csv
