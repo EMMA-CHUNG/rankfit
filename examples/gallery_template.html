@@ -97,6 +97,11 @@ td a { color: var(--accent); cursor: pointer; text-decoration: underline; }
 .legend span { display: inline-flex; gap: 5px; align-items: center; }
 .note { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
 details summary { cursor: pointer; font-weight: 600; }
+#glossary ul { margin: 8px 0 2px; padding-left: 18px; }
+#glossary li { margin: 4px 0; }
+#glossary b { color: var(--ink); }
+#glossary code { font-size: 13px; background: var(--page); padding: 1px 4px; border-radius: 4px; }
+.stats div[title] { cursor: help; }
 .empty { color: var(--ink-2); padding: 24px; text-align: center; }
 </style>
 </head>
@@ -104,6 +109,8 @@ details summary { cursor: pointer; font-weight: 600; }
 <main>
 <h1 id="title"></h1>
 <p class="sub" id="sub"></p>
+
+<details class="panel" id="glossary" open></details>
 
 <section class="panel" aria-label="Sort and filter">
   <div class="bar">
@@ -162,12 +169,12 @@ const f3 = v => v == null ? "–" : v.toFixed(3);
 
 // Metric catalog: better = which direction is good.
 const METRICS = [];
-if (META.weights) METRICS.push({key: "expected", label: "Expected churners",
+if (META.weights) METRICS.push({key: "expected", label: "Avg churners reached",
   get: m => m.expected, fmt: f1, better: "high"});
 for (const c of META.cutoffs) {
-  METRICS.push({key: "ev" + c, label: `Churners at ${pct(c)}`,
+  METRICS.push({key: "ev" + c, label: `Churners in top ${pct(c)}`,
     get: m => m.events[c], fmt: f0, better: "high"});
-  METRICS.push({key: "lift" + c, label: `Lift at ${pct(c)}`,
+  METRICS.push({key: "lift" + c, label: `Lift in top ${pct(c)}`,
     get: m => m.lift[c], fmt: f2x, better: "high"});
 }
 METRICS.push(
@@ -205,6 +212,32 @@ document.getElementById("sub").textContent =
   `${MODELS.length} models · ${META.rows.toLocaleString()} members · ` +
   `base rate ${META.base_rate == null ? "–" : (META.base_rate * 100).toFixed(2) + "%"} · ` +
   `${META.n_bins} bins · cutoffs ${cutText}`;
+
+// ---- "What the numbers mean"
+const AVG_FORMULA = META.weights ? META.cutoffs.map(c =>
+  `${(+META.weights[c]).toFixed(2)} × churners in top ${pct(c)}`).join(" + ") : "";
+const AVG_HELP = META.weights
+  ? `Avg churners reached = ${AVG_FORMULA}. Counts churners on the part of the list the team works, not members contacted.`
+  : "";
+const glossary = [];
+if (META.weights) glossary.push(
+  `<b>Avg churners reached</b>: the churners the team would reach on the part of the list it actually works, ` +
+  `averaged over where campaigns stop. In this report ` +
+  META.cutoffs.map(c => `${Math.round(META.weights[c] * 100)}% of campaigns stop after the top ${pct(c)}`).join(" and ") +
+  `, so it equals <code>${AVG_FORMULA}</code>. It counts churners reached, not members contacted, and not churners saved.`);
+glossary.push(
+  `<b>Top ${META.cutoffs.map(pct).join(" / ")}</b>: churners among that share of highest-scoring members, ` +
+  `then the lift (how many times the overall churn rate those members have).`,
+  `<b>AUC</b>: how well the score separates churners from non-churners over the whole list.`,
+  `<b>V</b> (RankFit-V): 1 means churn never rises from one bin to the next; lower means bigger rises. ` +
+  `<b>T</b> (RankFit-T): 1 means every bin is in the right order.`,
+  `<b>Largest rise</b>: the biggest jump in churn rate between neighboring bins, in percentage points.`,
+  `<b>Status</b>: ${STATUS.flag.icon} flag = a rise in the first ${META.priority_bins} bin boundaries (open first); ` +
+  `${STATUS.check.icon} check = a rise only farther down; ${STATUS.ok.icon} ok = no rises; ` +
+  `${STATUS.warning.icon} warning or ${STATUS.error.icon} error = unusable, see the reason.`,
+  `These numbers come from the validation members whose outcomes are already known. They assume members are worked ` +
+  `from the highest score down.`);
+document.getElementById("glossary").innerHTML = `<summary>What the numbers mean</summary><ul>${glossary.map(g => `<li>${g}</li>`).join("")}</ul>`;
 
 // ---- controls
 const sortBox = document.getElementById("sorts");
@@ -351,13 +384,16 @@ function card(m, rank, ymax) {
   const d = document.createElement("article");
   d.className = "card"; d.id = "m-" + m.name;
   const stats = [];
-  if (META.weights) stats.push(["Expected", f1(m.expected)]);
-  for (const c of META.cutoffs) stats.push([`At ${pct(c)}`,
-    m.events[c] == null ? "–" : `${f0(m.events[c])} · ${f2x(m.lift[c])}`]);
-  stats.push(["AUC", f3(m.auc)], ["V", f3(m.v)], ["T", f3(m.t)],
-    ["Largest rise", m.max_bump_pp == null ? "–" : m.max_bump_pp ? `${m.max_bump_pp.toFixed(2)} pp` : "none"]);
+  if (META.weights) stats.push(["Avg reached", f1(m.expected), AVG_HELP]);
+  for (const c of META.cutoffs) stats.push([`Top ${pct(c)}`,
+    m.events[c] == null ? "–" : `${f0(m.events[c])} · ${f2x(m.lift[c])}`,
+    `Churners among the ${pct(c)} highest scores · lift versus the base rate`]);
+  stats.push(["AUC", f3(m.auc)], ["V", f3(m.v), "RankFit-V: size of rises, 1 = no rises"],
+    ["T", f3(m.t), "RankFit-T: how consistently bins are ordered, 1 = perfect order"],
+    ["Largest rise", m.max_bump_pp == null ? "–" : m.max_bump_pp ? `${m.max_bump_pp.toFixed(2)} pp` : "none",
+     "Largest increase in churn rate from one bin to the next, in percentage points"]);
   d.innerHTML = `<header><span class="rank">#${rank}</span><h3>${esc(m.name)}</h3>${statusChip(m.status)}</header>
-    <div class="stats">${stats.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+    <div class="stats">${stats.map(([k, v, h]) => `<div${h ? ` title="${esc(h)}"` : ""}><span>${k}${h ? " ⓘ" : ""}</span><b>${v}</b></div>`).join("")}</div>
     <div class="reason" title="${esc(m.reason + (m.notes ? " | " + m.notes : ""))}">${esc(m.reason || (m.notes ? "Note: " + m.notes : ""))}</div>`;
   if (m.bins.length) d.append(liftChart(m, ymax));
   const lab = document.createElement("label"); lab.className = "pick";
