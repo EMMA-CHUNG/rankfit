@@ -62,7 +62,7 @@ def plot_ranking_analysis(
 
     # Trend quality label
     if rankfit_t >= 0.95:
-        trend_desc = "Perfectly decreasing"
+        trend_desc = "Very strong decline"
     elif rankfit_t >= 0.80:
         trend_desc = "Strongly decreasing"
     elif rankfit_t >= 0.60:
@@ -78,7 +78,7 @@ def plot_ranking_analysis(
     if auc_score is not None:
         parts.append(f"AUC: {auc_score:.3f}")
     parts += [
-        f"Local significant violations: {len(local_violations)}",
+        f"Reported increases: {len(local_violations)}",
         f"RankFit-V: {rankfit_v:.3f}",
         f"RankFit-T: {rankfit_t:.3f}",
         f"Trend: {trend_desc}",
@@ -119,10 +119,11 @@ def plot_ranking_analysis(
             arrowprops=dict(arrowstyle="->", color="red", lw=1),
         )
 
-    ax1.set_xlabel(f"Score {bin_label} (0 = Top {top_pct}%)", fontsize=12)
+    ax1.set_xlabel(f"Score {bin_label} (1 = Top {top_pct}%)", fontsize=12)
     ax1.set_ylabel("Actual Event Rate", fontsize=12)
     ax1.set_title(subtitle, fontsize=12)
     ax1.set_xticks(bins)
+    ax1.set_xticklabels(bins + 1)
     ax1.grid(True, linestyle="--", alpha=0.5)
     ax1.legend(fontsize=10)
 
@@ -134,10 +135,11 @@ def plot_ranking_analysis(
         edgecolor="white",
         alpha=0.85,
     )
-    ax2.set_xlabel(f"Score {bin_label} (0 = Top {top_pct}%)", fontsize=12)
+    ax2.set_xlabel(f"Score {bin_label} (1 = Top {top_pct}%)", fontsize=12)
     ax2.set_ylabel("Average Predicted Score", fontsize=12)
     ax2.set_title("Average Score Distribution by Bin", fontsize=12)
     ax2.set_xticks(bins)
+    ax2.set_xticklabels(bins + 1)
     ax2.grid(True, linestyle="--", alpha=0.5)
 
     plt.suptitle(title, fontsize=18, fontweight="bold")
@@ -234,11 +236,11 @@ def plot_granularity_comparison(
 
         ax.set_title(
             f"{gran_label}  ({n_bins} bins)\n"
-            f"V={rv:.3f}  T={rt:.3f}  local significant={len(local_violations)}",
+            f"V={rv:.3f}  T={rt:.3f}  increases={len(local_violations)}",
             fontsize=10,
             pad=6,
         )
-        ax.set_xlabel(f"Bin  (0 = top {top_pct}%)", fontsize=9)
+        ax.set_xlabel(f"Bin  (1 = top {top_pct}%)", fontsize=9)
         ax.set_ylabel("Event rate" if idx == 0 else "", fontsize=9)
         ax.tick_params(labelsize=8)
         ax.grid(True, linestyle="--", alpha=0.4)
@@ -246,9 +248,11 @@ def plot_granularity_comparison(
         # Show x-ticks only when few enough to be readable
         if n_bins <= 20:
             ax.set_xticks(bins_x)
+            ax.set_xticklabels(bins_x + 1)
         else:
             step = max(1, n_bins // 10)
             ax.set_xticks(bins_x[::step])
+            ax.set_xticklabels(bins_x[::step] + 1)
 
         # Violation legend patch
         if violations:
@@ -336,10 +340,9 @@ def plot_granularity_comparison(
             )
         else:
             insight = (
-                f"Coarser bins flag more significant violations "
+                f"Coarser bins flag more increases "
                 f"({gran_labels[0]}: {viol_counts[0]} vs "
-                f"{gran_labels[-1]}: {viol_counts[-1]}) — finer bins may "
-                f"lack the per-bin sample size to confirm violations."
+                f"{gran_labels[-1]}: {viol_counts[-1]})."
             )
         fig.text(
             0.5,

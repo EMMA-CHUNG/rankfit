@@ -28,3 +28,7 @@ htmlcov/
 # Distribution
 *.tar.gz
 *.whl
+
+# Generated lift chart report
+review.html
+thresholds.csv

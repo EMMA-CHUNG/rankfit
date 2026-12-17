@@ -2,6 +2,8 @@
 Integration tests for RankFitAnalyzer.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -57,6 +59,7 @@ class TestCalculateMetrics:
             "bin_stats",
             "auc",
             "n_bins_effective",
+            "sparse_bins",
         }
 
     def test_scores_in_unit_interval(self, sample_data):
@@ -77,7 +80,7 @@ class TestCalculateMetrics:
         with pytest.warns(UserWarning, match="only one outcome class"):
             results = RankFitAnalyzer().calculate_metrics(scores, y_true)
         assert results["auc"] is None
-        assert results["adverse_trend_p"] == 1.0
+        assert results["adverse_trend_p"] is None
 
     def test_bin_stats_shape(self, sample_data):
         scores, y_true = sample_data
@@ -146,64 +149,6 @@ class TestActionRegion:
         assert results["precision_at_action"] == 1.0
         assert results["recall_at_action"] == 1.0
         assert results["lift_at_action"] == 10.0
-        assert results["action_bins_included"] == 2
-
-    def test_focus_includes_first_bin_below_cutoff(self):
-        scores, y_true = _pattern_data(
-            [0.40, 0.70, 0.30, 0.20, 0.10, 0.08, 0.06, 0.04, 0.02, 0.01],
-            1000,
-        )
-        results = RankFitAnalyzer(
-            n_bins=10, use_significance=False, action_fraction=0.10
-        ).calculate_metrics(scores, y_true)
-
-        assert results["action_bins_included"] == 2
-        assert len(results["action_violations"]) == 1
-        assert results["action_rankfit_v"] == 0.0
-
-    def test_compare_models_ranks_by_lift_at_action(self):
-        y_true = np.r_[np.ones(20), np.zeros(180)]
-        good = np.linspace(1.0, 0.0, 200)
-        bad = good[::-1]
-        analyzer = RankFitAnalyzer(
-            n_bins=10, use_significance=False, action_fraction=0.10
-        )
-        comparison = analyzer.compare_models({"good": good, "bad": bad}, y_true)
-
-        assert comparison.loc[0, "model"] == "good"
-        assert comparison.loc[0, "rank"] == 1
-        assert comparison.loc[0, "lift_at_action"] > comparison.loc[1, "lift_at_action"]
-
-    def test_compare_models_requires_action_fraction(self):
-        with pytest.raises(ValueError, match="action_fraction"):
-            RankFitAnalyzer().compare_models({"m": [0.1, 0.9]}, [0, 1])
-
-    def test_compare_models_third_key_is_focused_trend(self, monkeypatch):
-        def fake_calculate_metrics(self, scores, y_true):
-            focused_t = float(np.asarray(scores)[0])
-            return {
-                "auc": 0.8,
-                "precision_at_action": 0.4,
-                "recall_at_action": 0.2,
-                "lift_at_action": 2.0,
-                "action_rankfit_v": 0.9,
-                "action_rankfit_t": focused_t,
-                "action_violations": [],
-                "rankfit_v": 0.9,
-                # Deliberately oppose the focused trend so this test detects
-                # an accidental return to global RankFit-T as the third key.
-                "rankfit_t": 1.0 - focused_t,
-                "violations": [],
-            }
-
-        monkeypatch.setattr(
-            RankFitAnalyzer, "calculate_metrics", fake_calculate_metrics
-        )
-        comparison = RankFitAnalyzer(action_fraction=0.10).compare_models(
-            {"lower_focus": [0.2], "higher_focus": [0.8]}, [1]
-        )
-
-        assert comparison["model"].tolist() == ["higher_focus", "lower_focus"]
 
 
 class TestDegenerateInputs:
@@ -212,6 +157,28 @@ class TestDegenerateInputs:
         y_true = (np.arange(500) % 3 == 0).astype(int)
         with pytest.raises(ValueError, match="Fewer than 2 populated bins"):
             RankFitAnalyzer(10).calculate_metrics(scores, y_true)
+
+    def test_constant_scores_give_no_zero_bin_warning(self):
+        scores = np.full(500, 0.5)
+        y_true = (np.arange(500) % 3 == 0).astype(int)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError):
+                RankFitAnalyzer(10).calculate_metrics(scores, y_true)
+        assert not any("0 distinct" in str(w.message) for w in caught)
+
+    def test_sparse_bins_field(self):
+        rng = np.random.default_rng(0)
+        scores = rng.random(200)
+        y_true = (rng.random(200) < 0.05).astype(int)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            sparse = RankFitAnalyzer(10).calculate_metrics(scores, y_true)
+        assert sparse["sparse_bins"] is True
+
+    def test_dense_bins_not_sparse(self, sample_data):
+        results = RankFitAnalyzer(5).calculate_metrics(*sample_data)
+        assert results["sparse_bins"] is False
 
     def test_effective_bin_count_reported(self):
         scores = np.array([0.5] * 900 + list(np.linspace(0, 1, 100)))
@@ -226,11 +193,12 @@ class TestSignificance:
         rng = np.random.default_rng(3)
         n = 400
         scores = np.linspace(1, 0, n)  # perfect score order
-        y_true = (rng.random(n) < 0.3).astype(int)  # labels independent of order
+        y_true = (rng.random(n) < 0.1 + 0.4 * scores).astype(int)
         strict = RankFitAnalyzer(n_bins=20, use_significance=True)
         loose = RankFitAnalyzer(n_bins=20, use_significance=False)
         r_sig = strict.calculate_metrics(scores, y_true)
         r_raw = loose.calculate_metrics(scores, y_true)
+        assert r_raw["auc"] > 0.5 and r_raw["raw_violations"]
         # Significant violations are a subset of raw ones.
         assert len(r_sig["violations"]) <= len(r_raw["violations"])
         # And filtering noise should not lower the score.
@@ -255,10 +223,10 @@ class TestFDR:
         n = 8000
         scores = rng.random(n)
         y_true = (rng.random(n) < (0.03 + 0.2 * scores)).astype(int)
-        with_fdr = RankFitAnalyzer(n_bins=50, fdr=True).calculate_metrics(
-            scores, y_true
-        )
-        no_fdr = RankFitAnalyzer(n_bins=50, fdr=False).calculate_metrics(scores, y_true)
+        adjusted = RankFitAnalyzer(n_bins=50, use_significance=True, fdr=True)
+        raw = RankFitAnalyzer(n_bins=50, use_significance=True, fdr=False)
+        with_fdr = adjusted.calculate_metrics(scores, y_true)
+        no_fdr = raw.calculate_metrics(scores, y_true)
         # FDR can only make the significant set smaller or equal.
         assert len(with_fdr["violations"]) <= len(no_fdr["violations"])
 
@@ -311,7 +279,7 @@ class TestPatternVsEvidence:
     def test_confirmed_score_reflects_evidence(self):
         import warnings as w
 
-        a = RankFitAnalyzer(n_bins=5)
+        a = RankFitAnalyzer(n_bins=5, use_significance=True)
         with w.catch_warnings():
             w.simplefilter("ignore")
             small = a.calculate_metrics(*_pattern_data(self.PATTERN, 20))
@@ -364,7 +332,8 @@ class TestFullFamilyFDR:
         scores, y = _pattern_data(pattern, per_bin)
         with w.catch_warnings():
             w.simplefilter("ignore")
-            res = RankFitAnalyzer(n_bins=20, fdr=True).calculate_metrics(scores, y)
+            analyzer = RankFitAnalyzer(n_bins=20, use_significance=True, fdr=True)
+            res = analyzer.calculate_metrics(scores, y)
         det = res["violation_details"]
         assert len(det) >= 1
         # adjusted p must be >= raw p and reflect a family larger than the
@@ -405,13 +374,13 @@ class TestGlobalInversionBackstop:
         y = (rng.random(n) < np.clip(0.5 - 0.4 * scores, 0, 1)).astype(int)
         with w.catch_warnings():
             w.simplefilter("ignore")
-            r = RankFitAnalyzer(10).calculate_metrics(scores, y)
+            r = RankFitAnalyzer(10, use_significance=True).calculate_metrics(scores, y)
         assert r["global_inversion"] is True
         assert r["adverse_trend_p"] < 0.05
         assert r["rankfit_v"] < 0.2  # was 1.0 before the backstop
         assert len(r["penalty_violations"]) == len(r["violation_details"])
         assert len(r["violations"]) == int(r["violation_details"]["significant"].sum())
-        summary = RankFitAnalyzer(10).summary(r)
+        summary = RankFitAnalyzer(10, use_significance=True).summary(r)
         assert "9 significant of 9 raw" not in summary
         assert "not relabeled as locally significant" in summary
 
@@ -424,7 +393,7 @@ class TestGlobalInversionBackstop:
         y = (rng.random(n) < (0.05 + 0.3 * scores)).astype(int)
         with w.catch_warnings():
             w.simplefilter("ignore")
-            r = RankFitAnalyzer(10).calculate_metrics(scores, y)
+            r = RankFitAnalyzer(10, use_significance=True).calculate_metrics(scores, y)
         assert r["global_inversion"] is False
         assert r["adverse_trend_p"] > 0.5
 
@@ -437,5 +406,9 @@ class TestGlobalInversionBackstop:
         y = (rng.random(n) < 0.2).astype(int)
         with w.catch_warnings():
             w.simplefilter("ignore")
-            r = RankFitAnalyzer(10).calculate_metrics(scores, y)
+            r = RankFitAnalyzer(10, use_significance=True).calculate_metrics(scores, y)
         assert r["global_inversion"] is False
+
+
+def test_small_penalty_is_not_absence_of_violations():
+    assert RankFitAnalyzer._v_label(0.98) == "Minimal violation penalty"

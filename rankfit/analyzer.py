@@ -11,6 +11,7 @@ import numpy.typing as npt
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
+from .capacity import _count
 from .metrics import (
     benjamini_hochberg,
     calculate_rankfit_t,
@@ -49,7 +50,7 @@ class RankFitAnalyzer:
         * ``20``  – Vigintiles (detailed analysis)
         * ``100`` – Percentiles (fine-grained; needs enough data — aim for at
                     least ~30 samples per bin, so ~3,000+ rows for percentiles)
-    use_significance : bool, default=True
+    use_significance : bool, default=False
         If True, only adjacent-bin violations that are statistically
         significant (Fisher's exact test, one-sided) count toward RankFit-V.
         This stops sampling noise in small bins from being mistaken for real
@@ -69,9 +70,7 @@ class RankFitAnalyzer:
     action_fraction : float, optional
         Fraction of the highest-scored population that can be acted on, such
         as ``0.10`` for the top 10%. When supplied, ``calculate_metrics`` also
-        reports precision, recall, and lift at that exact capacity, plus
-        focused RankFit diagnostics covering the bins touched by the action
-        region and the first adjacent bin below its cutoff.
+        reports precision, recall, and lift at that exact capacity.
 
     Notes
     -----
@@ -84,21 +83,18 @@ class RankFitAnalyzer:
     --------
     >>> import numpy as np
     >>> from rankfit import RankFitAnalyzer
-    >>> rng = np.random.default_rng(42)
-    >>> y_scores = rng.random(1000)
-    >>> y_true   = (rng.random(1000) < 0.1).astype(int)
-    >>> analyzer = RankFitAnalyzer(n_bins=10)
-    >>> results  = analyzer.calculate_metrics(y_scores, y_true)
-    >>> round(results["rankfit_v"], 3)
-    1.0
-    >>> round(results["rankfit_t"], 3)
-    0.408
+    >>> y_scores = np.arange(1000)[::-1]
+    >>> y_true = np.tile([1, 0], 500)
+    >>> y_true[500:] = np.tile([1, 0, 0, 0], 125)
+    >>> results = RankFitAnalyzer(2).calculate_metrics(y_scores, y_true)
+    >>> results["rankfit_v"], results["rankfit_t"]
+    (1.0, 1.0)
     """
 
     def __init__(
         self,
         n_bins: int = 10,
-        use_significance: bool = True,
+        use_significance: bool = False,
         alpha: float = 0.05,
         fdr: bool = True,
         action_fraction: Optional[float] = None,
@@ -206,6 +202,10 @@ class RankFitAnalyzer:
             ``n_bins_effective`` : int
                 Number of populated bins actually used (may be < ``n_bins`` if
                 scores are tied).
+            ``sparse_bins`` : bool
+                True when some bin has fewer than 30 rows or fewer than 5
+                events of its scarcer class. A clean result is then
+                inconclusive rather than reassuring.
 
         Raises
         ------
@@ -258,9 +258,10 @@ class RankFitAnalyzer:
         # a global rate hides event-starved bins in steep models.
         scarce_per_bin = np.minimum(positives, negatives)
         min_scarce = int(scarce_per_bin.min())
-        if not single_class and (
+        sparse_bins = not single_class and (
             min_count < _MIN_BIN_COUNT or min_scarce < _MIN_SCARCE_EVENTS
-        ):
+        )
+        if sparse_bins:
             stats_txt = (
                 f"Smallest bin holds {min_count} samples; the thinnest bin "
                 f"has only {min_scarce} events of its scarcer class "
@@ -285,22 +286,30 @@ class RankFitAnalyzer:
                     stacklevel=2,
                 )
 
-        raw_violations = find_violations(event_rates)
+        auc = None if single_class else float(roc_auc_score(y_true, y_scores))
+        skip = not self.use_significance and (auc is None or auc <= 0.5)
+        if skip and auc is not None:
+            warnings.warn("Check the model. AUC <= 0.5. Ranking skipped.", stacklevel=2)
+        raw_violations = [] if skip else find_violations(event_rates)
 
         # Significance testing. The test family is ALL adjacent-bin
         # comparisons (k-1 one-sided tests), not just the pairs that happened
         # to show a rate increase — selecting the family after seeing the
         # data would make the FDR correction anti-conservative.
         n_pairs = len(event_rates) - 1
-        all_pvals = np.array(
-            [
-                violation_pvalue(
-                    positives[i], counts[i], positives[i + 1], counts[i + 1]
-                )
-                for i in range(n_pairs)
-            ]
-        )
-        all_adj = benjamini_hochberg(all_pvals) if n_pairs else np.array([])
+        if self.use_significance:
+            all_pvals = np.array(
+                [
+                    violation_pvalue(
+                        positives[i], counts[i], positives[i + 1], counts[i + 1]
+                    )
+                    for i in range(n_pairs)
+                ]
+            )
+            all_adj = benjamini_hochberg(all_pvals) if n_pairs else np.array([])
+
+        else:
+            all_pvals = all_adj = np.full(n_pairs, np.nan)
 
         details_rows = []
         for v in raw_violations:
@@ -316,7 +325,7 @@ class RankFitAnalyzer:
                     v.magnitude,
                     p_raw,
                     p_adj,
-                    p_eff < self.alpha,
+                    p_eff < self.alpha if self.use_significance else None,
                 )
             )
         violation_details = pd.DataFrame(
@@ -347,18 +356,20 @@ class RankFitAnalyzer:
         # INCREASES with bin index, the raw violations are collectively
         # penalized even where individually underpowered. This is evidence of
         # an overall adverse direction, not proof that every local pair differs.
-        adverse_trend_p = self._adverse_trend_pvalue(df)
+        adverse_trend_p = None
+        if self.use_significance:
+            adverse_trend_p = self._adverse_trend_pvalue(df)
         global_inversion = self.use_significance and adverse_trend_p < self.alpha
         penalty_violations = raw_violations if global_inversion else violations
 
-        auc = None
-        if not single_class:
-            auc = float(roc_auc_score(y_true, y_scores))
-
         results = {
-            "rankfit_v": calculate_rankfit_v(event_rates, penalty_violations),
-            "rankfit_v_raw": calculate_rankfit_v(event_rates, raw_violations),
-            "rankfit_t": calculate_rankfit_t(event_rates),
+            "rankfit_v": (
+                np.nan if skip else calculate_rankfit_v(event_rates, penalty_violations)
+            ),
+            "rankfit_v_raw": (
+                np.nan if skip else calculate_rankfit_v(event_rates, raw_violations)
+            ),
+            "rankfit_t": np.nan if skip else calculate_rankfit_t(event_rates),
             "violations": violations,
             "raw_violations": raw_violations,
             "penalty_violations": penalty_violations,
@@ -368,14 +379,13 @@ class RankFitAnalyzer:
             "bin_stats": bin_stats,
             "auc": auc,
             "n_bins_effective": len(bin_stats),
+            "sparse_bins": bool(sparse_bins),
         }
-        if self.action_fraction is not None:
+        if not skip and self.action_fraction is not None:
             results.update(
                 self._calculate_action_metrics(
                     y_scores=y_scores,
                     y_true=y_true,
-                    bin_stats=bin_stats,
-                    penalty_violations=penalty_violations,
                 )
             )
         return results
@@ -384,14 +394,12 @@ class RankFitAnalyzer:
         self,
         y_scores: npt.NDArray[np.float64],
         y_true: npt.NDArray[np.float64],
-        bin_stats: pd.DataFrame,
-        penalty_violations: Sequence[Any],
     ) -> Dict[str, Any]:
-        """Calculate exact-capacity metrics and cutoff-focused diagnostics."""
+        """Calculate precision, recall and lift at the exact action fraction."""
         if self.action_fraction is None:  # pragma: no cover - internal guard
             return {}
 
-        n_action = max(1, int(np.ceil(len(y_scores) * self.action_fraction)))
+        n_action = _count(len(y_scores), self.action_fraction)
         order = np.argsort(-y_scores, kind="stable")
         selected = y_true[order[:n_action]]
         positives_total = float(y_true.sum())
@@ -411,17 +419,6 @@ class RankFitAnalyzer:
                 stacklevel=3,
             )
 
-        counts = bin_stats["actual_count"].to_numpy(dtype=int)
-        cumulative = np.cumsum(counts)
-        action_last_bin = int(np.searchsorted(cumulative, n_action, side="left"))
-        focus_last_bin = min(action_last_bin + 1, len(bin_stats) - 1)
-        focus_rates = bin_stats.loc[:focus_last_bin, "actual_mean"].to_numpy(
-            dtype=float
-        )
-        focused_violations = [
-            v for v in penalty_violations if int(v.bin_i) < focus_last_bin
-        ]
-
         return {
             "action_fraction": self.action_fraction,
             "action_count": n_action,
@@ -430,10 +427,6 @@ class RankFitAnalyzer:
             "precision_at_action": precision,
             "recall_at_action": recall,
             "lift_at_action": lift,
-            "action_rankfit_v": calculate_rankfit_v(focus_rates, focused_violations),
-            "action_rankfit_t": calculate_rankfit_t(focus_rates),
-            "action_violations": focused_violations,
-            "action_bins_included": focus_last_bin + 1,
         }
 
     @staticmethod
@@ -471,6 +464,8 @@ class RankFitAnalyzer:
         -------
         matplotlib.figure.Figure
         """
+        if not np.isfinite(results["rankfit_v"]):
+            raise ValueError("Ranking skipped. Check AUC and outcome classes.")
         return plot_ranking_analysis(
             results, auc_score=results.get("auc"), title=title, n_bins=self.n_bins
         )
@@ -491,6 +486,8 @@ class RankFitAnalyzer:
         v = results["rankfit_v"]
         t = results["rankfit_t"]
         auc = results["auc"]
+        if not np.isfinite(v):
+            return "Ranking skipped. Check AUC and outcome classes."
         n_v = len(results["violations"])
         n_eff = results.get("n_bins_effective", self.n_bins)
         n_raw = len(results.get("violation_details", results["violations"]))
@@ -514,7 +511,7 @@ class RankFitAnalyzer:
                     f"as locally significant"
                 )
         else:
-            viol_line = f"  Violations  : {n_v}"
+            viol_line = f"  Observed increases : {n_raw}"
 
         lines = [
             "=" * 45,
@@ -524,6 +521,7 @@ class RankFitAnalyzer:
         if auc is not None:
             lines.append(f"  AUC         : {auc:.4f}")
         lines.append(f"  RankFit-V   : {v:.4f}  ({self._v_label(v)})")
+        lines.append(f"  Violation penalty : {1 - v:.4f}")
         v_raw = results.get("rankfit_v_raw")
         if v_raw is not None and abs(v_raw - v) > 1e-9:
             lines.append(
@@ -546,8 +544,6 @@ class RankFitAnalyzer:
                 f"  Precision   : {results['precision_at_action']:.4f}",
                 f"  Recall      : {recall_txt}",
                 f"  Lift        : {lift_txt}",
-                f"  Action V    : {results['action_rankfit_v']:.4f}",
-                f"  Action T    : {results['action_rankfit_t']:.4f}",
             ]
         lines.append("=" * 45)
         if n_v:
@@ -561,9 +557,9 @@ class RankFitAnalyzer:
                 }
             for b_i, b_j, r_i, r_j, mag in results["violations"]:
                 p = pmap.get((int(b_i), int(b_j)))
-                ptxt = f", p={p:.3g}" if p is not None else ""
+                ptxt = f", p={p:.3g}" if self.use_significance and p is not None else ""
                 lines.append(
-                    f"    Bin {b_i} -> Bin {b_j} : "
+                    f"    Bin {b_i + 1} -> Bin {b_j + 1} : "
                     f"{r_i:.4f} -> {r_j:.4f}  (magnitude {mag:.4f}{ptxt})"
                 )
             lines.append("=" * 45)
@@ -578,7 +574,7 @@ class RankFitAnalyzer:
         try:
             bins = pd.qcut(scores, q=self.n_bins, labels=False, duplicates="drop")
             n_produced = int(bins.nunique(dropna=True))
-            if n_produced < self.n_bins:
+            if 2 <= n_produced < self.n_bins:
                 warnings.warn(
                     f"Requested n_bins={self.n_bins} but only {n_produced} "
                     f"distinct quantile bins could be formed because of tied "
@@ -622,13 +618,15 @@ class RankFitAnalyzer:
 
     @staticmethod
     def _v_label(score: float) -> str:
+        if score == 1.0:
+            return "No violation penalty"
         if score >= 0.95:
-            return "No or minimal confirmed penalty"
+            return "Minimal violation penalty"
         if score >= 0.80:
-            return "Small confirmed penalty"
+            return "Small violation penalty"
         if score >= 0.60:
-            return "Moderate confirmed penalty"
-        return "Large confirmed penalty"
+            return "Moderate violation penalty"
+        return "Large violation penalty"
 
     @staticmethod
     def _t_label(score: float) -> str:
@@ -715,78 +713,3 @@ class RankFitAnalyzer:
 
         fig = plot_granularity_comparison(comparison, title=title)
         return comparison, fig
-
-    def compare_models(
-        self,
-        model_scores: Mapping[str, npt.ArrayLike],
-        y_true: npt.ArrayLike,
-        action_fraction: Optional[float] = None,
-    ) -> pd.DataFrame:
-        """Evaluate and rank multiple models at an operational capacity.
-
-        Models are ordered first by lift at the action fraction, then by
-        focused RankFit-V, and finally by focused RankFit-T. This keeps the
-        business outcome primary while using RankFit as a diagnostic
-        tie-breaker rather than an opaque composite.
-
-        Parameters
-        ----------
-        model_scores : mapping of str to array-like
-            Model names mapped to prediction scores for the same observations.
-        y_true : array-like of shape (n_samples,)
-            Ground-truth binary labels shared by all models.
-        action_fraction : float, optional
-            Operational capacity. Defaults to the analyzer's configured
-            ``action_fraction``.
-
-        Returns
-        -------
-        pandas.DataFrame
-            One row per model, ranked by ``lift_at_action`` and then
-            ``action_rankfit_v`` and ``action_rankfit_t`` (all descending).
-        """
-        if not model_scores:
-            raise ValueError("`model_scores` must contain at least one model.")
-        fraction = self.action_fraction if action_fraction is None else action_fraction
-        if fraction is None:
-            raise ValueError(
-                "Set `action_fraction` on the analyzer or pass it to "
-                "`compare_models`."
-            )
-        if not (0.0 < float(fraction) < 1.0):
-            raise ValueError("`action_fraction` must be between 0 and 1.")
-
-        rows = []
-        for model_name, scores in model_scores.items():
-            analyzer = RankFitAnalyzer(
-                n_bins=self.n_bins,
-                use_significance=self.use_significance,
-                alpha=self.alpha,
-                fdr=self.fdr,
-                action_fraction=float(fraction),
-            )
-            result = analyzer.calculate_metrics(scores, y_true)
-            rows.append(
-                {
-                    "model": str(model_name),
-                    "auc": result["auc"],
-                    "precision_at_action": result["precision_at_action"],
-                    "recall_at_action": result["recall_at_action"],
-                    "lift_at_action": result["lift_at_action"],
-                    "action_rankfit_v": result["action_rankfit_v"],
-                    "action_rankfit_t": result["action_rankfit_t"],
-                    "action_violations": len(result["action_violations"]),
-                    "rankfit_v": result["rankfit_v"],
-                    "rankfit_t": result["rankfit_t"],
-                    "confirmed_violations": len(result["violations"]),
-                }
-            )
-
-        comparison = pd.DataFrame(rows).sort_values(
-            ["lift_at_action", "action_rankfit_v", "action_rankfit_t"],
-            ascending=[False, False, False],
-            na_position="last",
-            kind="stable",
-        )
-        comparison.insert(0, "rank", np.arange(1, len(comparison) + 1))
-        return comparison.reset_index(drop=True)

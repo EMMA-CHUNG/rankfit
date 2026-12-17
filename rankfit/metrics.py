@@ -127,13 +127,18 @@ def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:
     if len(event_rates) < 2:
         return 1.0
 
-    # Negate bin indices so that descending event rates produce tau = +1.
-    # Without negation a perfect model gives tau = -1 -> RankFit-T = 0.
-    bin_indices = -np.arange(len(event_rates), dtype=float)
-    tau, _ = stats.kendalltau(bin_indices, event_rates)
-
-    if np.isnan(tau):
+    # Kendall tau-b with distinct bin indices. Count only, no p-values.
+    if not np.isfinite(event_rates).all():
+        raise ValueError("Event rates must be finite")
+    pairs = len(event_rates) * (len(event_rates) - 1) // 2
+    down = up = 0
+    for i, rate in enumerate(event_rates):
+        later = event_rates[i + 1 :]
+        down += int(np.count_nonzero(later < rate))
+        up += int(np.count_nonzero(later > rate))
+    if not down + up:
         return 0.5
+    tau = (down - up) / (pairs * (down + up)) ** 0.5
 
     return float((tau + 1.0) / 2.0)
 

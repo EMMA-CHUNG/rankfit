@@ -4,3 +4,6 @@ include CHANGELOG.md
 include RELEASE.md
 recursive-include rankfit *.py
 recursive-include tests *.py
+
+include METHODOLOGY.md VALIDATION.md
+recursive-include examples *.py

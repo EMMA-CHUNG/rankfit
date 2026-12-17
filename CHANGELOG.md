@@ -1,6 +1,20 @@
 # Changelog
 
-All notable public changes to RankFit will be documented here.
+## [0.4.0]
+
+- Added `screen()` for batch lift chart review. The default reports every
+  observed increase and prioritizes the first two boundaries. Use
+  `priority_bins` and `min_bump_pp` to adjust the queue.
+- Screening applies no significance tests or minimum lift. The single-model
+  analyzer now defaults to descriptive scoring. Set `use_significance=True`
+  on RankFitAnalyzer for the optional Fisher and BH analysis.
+- AUC at or below 0.5 or unavailable leaves ranking and capacity blank in
+  the screening table. Sparse bins alone add a note.
+- Report separate rise counts, magnitudes, V/T scores, exact capacity
+  counts and probability-weighted coverage. Added reproducible examples.
+- Migration from 0.1.0: use `screen()` in place of `compare_models()`.
+  Action-region V/T and violation fields were removed. Precision, recall
+  and lift at a specified action fraction remain.
 
 ## [0.1.0] - 2026-08-29
 

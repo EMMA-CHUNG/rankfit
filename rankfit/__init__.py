@@ -9,7 +9,7 @@ Metrics
 -------
 RankFit-V : Violation score (0–1). Penalises segments where a higher-scored
             bin has a lower actual event rate than a lower-scored bin.
-            Higher is better. 1.0 = perfect monotonic ordering.
+            Higher is better. 1.0 = no penalty.
 
 RankFit-T : Trend score (0–1). Measures global monotonic consistency using
             Kendall's tau. Higher is better. 1.0 = perfectly decreasing trend.
@@ -37,15 +37,17 @@ from .metrics import (
     find_violations,
     violation_pvalue,
 )
+from .screen import screen
 from .visualization import plot_granularity_comparison, plot_ranking_analysis
 
-__version__ = "0.1.0"
+__version__ = "0.4.0"
 __author__ = "Emma Chung"
 __email__ = "hsiaoyin.chung@gmail.com"
 __license__ = "MIT"
 
 __all__ = [
     "RankFitAnalyzer",
+    "screen",
     "calculate_rankfit_v",
     "calculate_rankfit_t",
     "find_violations",
