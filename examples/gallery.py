@@ -5,6 +5,10 @@ gallery.html, a single self-contained file built from
 gallery_template.html: one card per model with its lift
 chart and metrics, multi-key sorting, filters, a table view and a trade-off
 scatter plot. Replace demo_charts() with your own {label: (scores, y)} mapping.
+
+The cutoffs and weights you pass are only the starting scenario. In the page,
+change where campaigns stop and every count, sort and chart updates. What-if
+cutoffs use a 0.5% grid of the list.
 """
 
 import json
@@ -28,6 +32,22 @@ def _number(value, digits=6):
 
 def _suffix(fraction):
     return f"{fraction * 100:g}pct"
+
+
+GRID = 200  # cumulative counts every 0.5% of the list, for what-if cutoffs
+
+
+def _capture_curve(scores, y):
+    """Events among the top ceil(n * g / GRID) scores for g = 1..GRID.
+
+    Uses the same stable highest-first order as RankFit's capacity counts.
+    """
+    scores = np.asarray(scores, dtype=float)
+    order = np.argsort(-scores, kind="stable")
+    cumulative = np.asarray(y, dtype=int)[order].cumsum()
+    n = len(cumulative)
+    ks = [-(-n * g // GRID) for g in range(1, GRID + 1)]
+    return [int(cumulative[k - 1]) for k in ks]
 
 
 def gallery_report(
@@ -57,7 +77,10 @@ def gallery_report(
     models = []
     for row in report.to_dict("records"):
         scores, y = charts[row["chart"]]
-        y = np.asarray(y, dtype=float)
+        try:
+            y = np.asarray(y, dtype=float)
+        except (TypeError, ValueError):  # Reported as an error row by screen()
+            y = np.array([], dtype=float)
         model = {
             "name": row["chart"],
             "status": row["status"],
@@ -73,6 +96,9 @@ def gallery_report(
             "lift": {},
             "bins": [],
             "first_rise": None,
+            "n": int(len(y)),
+            "total": int(y.sum()) if np.isfinite(y).all() else None,
+            "curve": None,
         }
         base_rate = float(y.mean()) if len(y) else 0.0
         for c in cutoffs:
@@ -104,9 +130,10 @@ def gallery_report(
             if metrics["raw_violations"]:
                 first_rise = min(v.bin_i for v in metrics["raw_violations"])
                 model["first_rise"] = first_rise + 1
+            model["curve"] = _capture_curve(scores, y)
         models.append(model)
 
-    first = next((charts[m["name"]] for m in models), None)
+    first = next((m for m in models if m["curve"]), None)
     meta = {
         "title": title,
         "n_bins": n_bins,
@@ -116,9 +143,10 @@ def gallery_report(
             if capacity_weights
             else None
         ),
-        "rows": int(len(first[1])) if first is not None else 0,
-        "base_rate": _number(np.mean(first[1])) if first is not None else None,
+        "rows": first["n"] if first else 0,
+        "base_rate": _number(first["total"] / first["n"]) if first else None,
         "priority_bins": rules.get("priority_bins", 2),
+        "grid": GRID,
     }
     payload = json.dumps({"meta": meta, "models": models}, allow_nan=False)
     template = Path(__file__).with_name("gallery_template.html").read_text("utf-8")

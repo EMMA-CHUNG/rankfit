@@ -103,12 +103,35 @@ details summary { cursor: pointer; font-weight: 600; }
 #glossary code { font-size: 13px; background: var(--page); padding: 1px 4px; border-radius: 4px; }
 .stats div[title] { cursor: help; }
 .empty { color: var(--ink-2); padding: 24px; text-align: center; }
+.srow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0; }
+.srow input[type=range] { width: 160px; accent-color: var(--series); }
+.srow output, .srow .rest { font-weight: 600; min-width: 3.2em;
+  font-variant-numeric: tabular-nums; }
+.srow .x { padding: 0 8px; }
+.formula { margin: 8px 0 0; }
+.formula code { font-size: 13px; background: var(--page); padding: 2px 6px; border-radius: 4px; }
+.err { color: var(--critical); font-weight: 600; }
+#breakeven { border-top: 1px solid var(--grid); margin-top: 12px; padding-top: 10px; }
+#breakeven p { margin: 6px 0; }
+#breakeven svg { max-width: 520px; display: block; }
 </style>
 </head>
 <body>
 <main>
 <h1 id="title"></h1>
 <p class="sub" id="sub"></p>
+
+<details class="panel" id="scenario" open>
+  <summary>Where do campaigns stop?</summary>
+  <p class="note">Enter how far down the list your team gets, and how often. Use past
+    campaigns if you have them; otherwise try a few settings and see whether the top
+    models change. Every number, sort and chart below updates.</p>
+  <div id="scenRows"></div>
+  <div class="bar"><button id="addCut">Add a cutoff</button>
+    <button id="resetScen">Reset</button><span id="scenMsg" class="err" role="status"></span></div>
+  <p class="formula" id="scenFormula"></p>
+  <div id="breakeven"></div>
+</details>
 
 <details class="panel" id="glossary" open></details>
 
@@ -167,17 +190,30 @@ const f1 = v => v == null ? "–" : v.toFixed(1);
 const f2x = v => v == null ? "–" : v.toFixed(2) + "×";
 const f3 = v => v == null ? "–" : v.toFixed(3);
 
-// Metric catalog: better = which direction is good.
-const METRICS = [];
-if (META.weights) METRICS.push({key: "expected", label: "Avg churners reached",
-  get: m => m.expected, fmt: f1, better: "high"});
-for (const c of META.cutoffs) {
-  METRICS.push({key: "ev" + c, label: `Churners in top ${pct(c)}`,
-    get: m => m.events[c], fmt: f0, better: "high"});
-  METRICS.push({key: "lift" + c, label: `Lift in top ${pct(c)}`,
-    get: m => m.lift[c], fmt: f2x, better: "high"});
+// ---- capacity scenario: where campaigns stop, and how often (shares sum to 1)
+const START = META.cutoffs.map((c, i) => ({c,
+  w: META.weights ? +META.weights[c] : (i === META.cutoffs.length - 1 ? 1 : 0)}));
+let SCEN = START.map(s => ({...s}));
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+function eventsAt(m, c) {
+  if (!m.curve) return null;
+  for (const k in m.events) if (near(+k, c) && m.events[k] != null) return m.events[k];
+  const g = Math.round(c * META.grid);
+  return g < 1 ? 0 : m.curve[Math.min(g, META.grid) - 1];
 }
-METRICS.push(
+const selectedAt = (m, c) => Math.ceil(Math.round(m.n * c * 1e6) / 1e6);
+function liftAt(m, c) {
+  const e = eventsAt(m, c);
+  return e == null || !m.total ? null : e / (selectedAt(m, c) * m.total / m.n);
+}
+function avgReached(m) {
+  return m.curve ? SCEN.reduce((s, x) => s + x.w * eventsAt(m, x.c), 0) : null;
+}
+
+// Metric catalog: better = which direction is good. Rebuilt when the scenario changes.
+let METRICS = [], BY = {};
+const STATIC = [];
+STATIC.push(
   {key: "status", label: "Status (fewest problems first)",
     get: m => STATUS[m.status].rank, fmt: (v, m) => m.status, better: "low"},
   {key: "auc", label: "AUC", get: m => m.auc, fmt: f3, better: "high"},
@@ -191,43 +227,45 @@ METRICS.push(
     better: "high"},
   {key: "name", label: "Name", get: m => m.name, fmt: v => v, better: "low"},
 );
-const BY = Object.fromEntries(METRICS.map(m => [m.key, m]));
+function buildMetrics() {
+  METRICS = [{key: "expected", label: "Avg churners reached", get: avgReached, fmt: f1, better: "high"}];
+  SCEN.forEach((s, i) => METRICS.push(
+    {key: "ev" + i, label: `Churners in top ${pct(s.c)}`,
+      get: m => eventsAt(m, SCEN[i].c), fmt: f0, better: "high"},
+    {key: "lift" + i, label: `Lift in top ${pct(s.c)}`,
+      get: m => liftAt(m, SCEN[i].c), fmt: f2x, better: "high"}));
+  METRICS.push(...STATIC);
+  BY = Object.fromEntries(METRICS.map(m => [m.key, m]));
+}
+buildMetrics();
 
 // ---- state
-const firstCut = META.cutoffs[0];
 const state = {
-  sorts: [
-    {key: META.weights ? "expected" : "ev" + META.cutoffs[META.cutoffs.length - 1], dir: "best"},
-    {key: "status", dir: "best"}, {key: "v", dir: "best"}],
+  sorts: [{key: "expected", dir: "best"}, {key: "status", dir: "best"}, {key: "v", dir: "best"}],
   statuses: new Set(Object.keys(STATUS)), minAuc: null, q: "", onlyPicked: false,
-  picked: new Set(), view: "cards", same: true,
-  sx: META.weights ? "expected" : "ev" + firstCut, sy: "v",
+  picked: new Set(), view: "cards", same: true, sx: "expected", sy: "v", beA: null, beB: null,
 };
 
-// ---- header
+// ---- header and "What the numbers mean" (rewritten whenever the scenario changes)
 document.getElementById("title").textContent = META.title;
-const cutText = META.cutoffs.map(c => META.weights
-  ? `${pct(c)} (${Math.round(META.weights[c] * 100)}% of campaigns)` : pct(c)).join(", ");
-document.getElementById("sub").textContent =
-  `${MODELS.length} models · ${META.rows.toLocaleString()} members · ` +
-  `base rate ${META.base_rate == null ? "–" : (META.base_rate * 100).toFixed(2) + "%"} · ` +
-  `${META.n_bins} bins · cutoffs ${cutText}`;
-
-// ---- "What the numbers mean"
-const AVG_FORMULA = META.weights ? META.cutoffs.map(c =>
-  `${(+META.weights[c]).toFixed(2)} × churners in top ${pct(c)}`).join(" + ") : "";
-const AVG_HELP = META.weights
-  ? `Avg churners reached = ${AVG_FORMULA}. Counts churners on the part of the list the team works, not members contacted.`
-  : "";
-const glossary = [];
-if (META.weights) glossary.push(
-  `<b>Avg churners reached</b>: the churners the team would reach on the part of the list it actually works, ` +
-  `averaged over where campaigns stop. In this report ` +
-  META.cutoffs.map(c => `${Math.round(META.weights[c] * 100)}% of campaigns stop after the top ${pct(c)}`).join(" and ") +
-  `, so it equals <code>${AVG_FORMULA}</code>. It counts churners reached, not members contacted, and not churners saved.`);
-glossary.push(
-  `<b>Top ${META.cutoffs.map(pct).join(" / ")}</b>: churners among that share of highest-scoring members, ` +
-  `then the lift (how many times the overall churn rate those members have).`,
+const sharePct = w => `${+(w * 100).toFixed(1)}%`;
+const avgFormula = () => SCEN.map(s => `${s.w.toFixed(2)} × churners in top ${pct(s.c)}`).join(" + ");
+let AVG_HELP = "";
+function renderText() {
+  const cutText = SCEN.map(s => `${pct(s.c)} (${sharePct(s.w)} of campaigns)`).join(", ");
+  document.getElementById("sub").textContent =
+    `${MODELS.length} models · ${META.rows.toLocaleString()} members · ` +
+    `base rate ${META.base_rate == null ? "–" : (META.base_rate * 100).toFixed(2) + "%"} · ` +
+    `${META.n_bins} bins · stopping points ${cutText}`;
+  AVG_HELP = `Avg churners reached = ${avgFormula()}. Counts churners on the part of the list the team works, not members contacted.`;
+  const stops = SCEN.filter(s => s.w > 0);
+  const glossary = [
+    `<b>Avg churners reached</b>: the churners the team would reach on the part of the list it actually works, ` +
+    `averaged over where campaigns stop. With the setting above, ` +
+    stops.map(s => `${sharePct(s.w)} of campaigns stop after the top ${pct(s.c)}`).join(" and ") +
+    `, so it equals <code>${avgFormula()}</code>. It counts churners reached, not members contacted, and not churners saved.`,
+    `<b>Top ${SCEN.map(s => pct(s.c)).join(" / ")}</b>: churners among that share of highest-scoring members, ` +
+    `then the lift (how many times the overall churn rate those members have).`,
   `<b>AUC</b>: how well the score separates churners from non-churners over the whole list.`,
   `<b>V</b> (RankFit-V): 1 means churn never rises from one bin to the next; lower means bigger rises. ` +
   `<b>T</b> (RankFit-T): 1 means every bin is in the right order.`,
@@ -236,11 +274,30 @@ glossary.push(
   `${STATUS.check.icon} check = a rise only farther down; ${STATUS.ok.icon} ok = no rises; ` +
   `${STATUS.warning.icon} warning or ${STATUS.error.icon} error = unusable, see the reason.`,
   `These numbers come from the validation members whose outcomes are already known. They assume members are worked ` +
-  `from the highest score down.`);
-document.getElementById("glossary").innerHTML = `<summary>What the numbers mean</summary><ul>${glossary.map(g => `<li>${g}</li>`).join("")}</ul>`;
+  `from the highest score down.`];
+  const box = document.getElementById("glossary"), open = box.open;
+  box.innerHTML = `<summary>What the numbers mean</summary><ul>${glossary.map(g => `<li>${g}</li>`).join("")}</ul>`;
+  box.open = open;
+  document.getElementById("scenFormula").innerHTML = `Avg churners reached = <code>${avgFormula()}</code>`;
+}
 
 // ---- controls
 const sortBox = document.getElementById("sorts");
+// Refill a metric menu after the scenario changes; keep the choice when it still exists.
+function fillSelect(sel, allowNone, skip, fallback) {
+  const keep = sel.value;
+  sel.innerHTML = "";
+  if (allowNone) sel.add(new Option("(none)", ""));
+  for (const m of METRICS) if (!skip.includes(m.key)) sel.add(new Option(m.label, m.key));
+  sel.value = keep in BY || (allowNone && keep === "") ? keep : fallback;
+  return sel.value;
+}
+function refreshMenus() {
+  sortBox.querySelectorAll("select").forEach((sel, i) => {
+    state.sorts[i].key = fillSelect(sel, i > 0, [], i ? "" : "expected"); });
+  state.sx = fillSelect($("sx"), false, ["name", "status"], "expected");
+  state.sy = fillSelect($("sy"), false, ["name", "status"], "v");
+}
 state.sorts.forEach((s, i) => {
   const sel = document.createElement("select");
   sel.setAttribute("aria-label", `Sort key ${i + 1}`);
@@ -249,11 +306,13 @@ state.sorts.forEach((s, i) => {
   sel.value = s.key;
   const dir = document.createElement("button");
   dir.className = "dir";
-  const paint = () => { dir.textContent = s.dir === "best" ? "best ↓" : "worst ↓";
-    dir.title = s.dir === "best" ? "Best values first" : "Worst values first"; };
+  const paint = () => { const d = state.sorts[i].dir;
+    dir.textContent = d === "best" ? "best ↓" : "worst ↓";
+    dir.title = d === "best" ? "Best values first" : "Worst values first"; };
   paint();
-  sel.onchange = () => { s.key = sel.value; render(); };
-  dir.onclick = () => { s.dir = s.dir === "best" ? "worst" : "best"; paint(); render(); };
+  sel.onchange = () => { state.sorts[i].key = sel.value; render(); };
+  dir.onclick = () => { const cur = state.sorts[i];
+    cur.dir = cur.dir === "best" ? "worst" : "best"; paint(); render(); };
   if (i) { const t = document.createElement("span"); t.className = "label";
     t.textContent = "then"; sortBox.append(t); }
   sortBox.append(sel, dir);
@@ -367,11 +426,15 @@ function liftChart(m, ymax) {
   el("line", {x1: L, x2: W - R, y1: yv(1), y2: yv(1), stroke: "var(--ink-2)",
     "stroke-dasharray": "3 3", "stroke-width": 1}, svg);
   el("line", {x1: L, x2: W - R, y1: yv(0), y2: yv(0), stroke: "var(--axis)", "stroke-width": 1}, svg);
-  for (const c of META.cutoffs) {
+  let lastLabel = -Infinity;
+  for (const {c} of SCEN) {
     const x = L + c * pw;
     el("line", {x1: x, x2: x, y1: T - 2, y2: yv(0), stroke: "var(--ink)", "stroke-width": 1,
       "stroke-dasharray": "2 2", opacity: 0.55}, svg);
-    el("text", {x, y: T - 4, "text-anchor": "middle"}, svg).textContent = pct(c);
+    if (x - lastLabel >= 26) {  // skip labels that would overlap; hover shows them
+      el("text", {x, y: T - 4, "text-anchor": "middle"}, svg).textContent = pct(c);
+      lastLabel = x;
+    }
   }
   el("text", {x: L + bw / 2, y: H - 3, "text-anchor": "middle"}, svg).textContent = "1";
   el("text", {x: W - R - bw / 2, y: H - 3, "text-anchor": "middle"}, svg).textContent = String(n);
@@ -384,9 +447,9 @@ function card(m, rank, ymax) {
   const d = document.createElement("article");
   d.className = "card"; d.id = "m-" + m.name;
   const stats = [];
-  if (META.weights) stats.push(["Avg reached", f1(m.expected), AVG_HELP]);
-  for (const c of META.cutoffs) stats.push([`Top ${pct(c)}`,
-    m.events[c] == null ? "–" : `${f0(m.events[c])} · ${f2x(m.lift[c])}`,
+  stats.push(["Avg reached", f1(avgReached(m)), AVG_HELP]);
+  for (const {c} of SCEN) stats.push([`Top ${pct(c)}`,
+    eventsAt(m, c) == null ? "–" : `${f0(eventsAt(m, c))} · ${f2x(liftAt(m, c))}`,
     `Churners among the ${pct(c)} highest scores · lift versus the base rate`]);
   stats.push(["AUC", f3(m.auc)], ["V", f3(m.v), "RankFit-V: size of rises, 1 = no rises"],
     ["T", f3(m.t), "RankFit-T: how consistently bins are ordered, 1 = perfect order"],
@@ -497,10 +560,158 @@ function shape(g, s, cx, cy) {
 function shapeSvg(s) { const g = document.createElementNS(NS, "svg");
   g.setAttribute("width", 14); g.setAttribute("height", 14); shape(g, s, 7, 7); return g.outerHTML; }
 
+// ---- scenario controls
+const BYNAME = Object.fromEntries(MODELS.map(m => [m.name, m]));
+const MAX_CUTS = 5;
+function normalize() {  // sort by cutoff; the last row takes whatever share is left
+  SCEN.sort((a, b) => a.c - b.c);
+  const others = SCEN.slice(0, -1);
+  let sum = others.reduce((t, x) => t + x.w, 0);
+  if (sum > 1) { others.forEach(x => { x.w /= sum; }); sum = 1; }
+  SCEN[SCEN.length - 1].w = Math.max(0, 1 - sum);
+}
+let pending = 0;
+function update() {  // recompute everything that depends on the scenario, once per frame
+  if (pending) return;
+  pending = requestAnimationFrame(() => { pending = 0;
+    buildMetrics(); refreshMenus(); renderText(); render(); });
+}
+function renderScenario(msg = "") {
+  const box = $("scenRows"); box.innerHTML = "";
+  $("scenMsg").textContent = msg;
+  SCEN.forEach((s, i) => {
+    const last = i === SCEN.length - 1;
+    const row = document.createElement("div"); row.className = "srow";
+    const cut = document.createElement("input");
+    Object.assign(cut, {type: "number", min: 0.5, max: 100, step: 0.5, value: +(s.c * 100).toFixed(1)});
+    cut.setAttribute("aria-label", `Cutoff ${i + 1}, percent of members`);
+    cut.onchange = () => {
+      const raw = parseFloat(cut.value);
+      if (!Number.isFinite(raw)) return renderScenario("Enter a cutoff between 0.5% and 100%.");
+      const v = Math.min(100, Math.max(0.5, Math.round(raw * 2) / 2)) / 100;
+      if (SCEN.some((o, j) => j !== i && near(o.c, v))) return renderScenario(`${pct(v)} is already a cutoff.`);
+      s.c = v; normalize(); renderScenario(); update();
+    };
+    row.append("Stop after the top ", cut, "% of members in ");
+    if (last) {
+      const rest = document.createElement("span"); rest.className = "rest"; rest.id = "scenRest";
+      rest.textContent = sharePct(s.w);
+      row.append(SCEN.length > 1 ? "the remaining " : "", rest, " of campaigns");
+    } else {
+      const r = document.createElement("input");
+      Object.assign(r, {type: "range", min: 0, max: 100, step: 1, value: Math.round(s.w * 100)});
+      r.setAttribute("aria-label", `Share of campaigns that stop at the top ${pct(s.c)}`);
+      const out = document.createElement("output"); out.textContent = sharePct(s.w);
+      r.oninput = () => {
+        const others = SCEN.slice(0, -1).reduce((t, x, j) => j === i ? t : t + x.w, 0);
+        s.w = Math.min(+r.value / 100, Math.max(0, 1 - others));
+        r.value = Math.round(s.w * 100); out.textContent = sharePct(s.w);
+        normalize(); $("scenRest").textContent = sharePct(SCEN[SCEN.length - 1].w); update();
+      };
+      row.append(r, out, " of campaigns");
+    }
+    if (SCEN.length > 1) {
+      const x = document.createElement("button"); x.className = "x"; x.textContent = "×";
+      x.title = `Remove the ${pct(s.c)} cutoff`; x.setAttribute("aria-label", x.title);
+      x.onclick = () => { SCEN.splice(i, 1); normalize(); renderScenario(); update(); };
+      row.append(x);
+    }
+    box.append(row);
+  });
+  $("addCut").disabled = SCEN.length >= MAX_CUTS;
+}
+$("addCut").onclick = () => {
+  const c = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1].find(v => !SCEN.some(s => near(s.c, v)));
+  if (c == null || SCEN.length >= MAX_CUTS) return;
+  SCEN.push({c, w: 0}); normalize(); renderScenario(); update();
+};
+$("resetScen").onclick = () => { SCEN = START.map(s => ({...s})); renderScenario(); update(); };
+
+// ---- break-even between two models (needs exactly two cutoffs)
+let lastList = [];
+function renderBreakeven(list) {
+  const box = $("breakeven");
+  if (SCEN.length !== 2) {
+    box.innerHTML = `<p class="note">Break-even compares two models when there are exactly two cutoffs.</p>`; return; }
+  const names = list.filter(m => m.curve).map(m => m.name);
+  if (names.length < 2) {
+    box.innerHTML = `<p class="note">Show at least two usable models to see a break-even.</p>`; return; }
+  if (!state.beUser || !names.includes(state.beA)) state.beA = names[0];
+  if (!state.beUser || !names.includes(state.beB) || state.beB === state.beA)
+    state.beB = names.find(n => n !== state.beA);
+  const A = BYNAME[state.beA], B = BYNAME[state.beB], [s1, s2] = SCEN;
+  const a1 = eventsAt(A, s1.c), a2 = eventsAt(A, s2.c), b1 = eventsAt(B, s1.c), b2 = eventsAt(B, s2.c);
+  const d1 = a1 - b1, d2 = a2 - b2, p = s1.w, diff = p * d1 + (1 - p) * d2;
+  const nA = `<b>${esc(A.name)}</b>`, nB = `<b>${esc(B.name)}</b>`;
+  let verdict, pStar = null;
+  if (d1 === 0 && d2 === 0) verdict = `${nA} and ${nB} reach the same number of churners at both cutoffs.`;
+  else if (d1 >= 0 && d2 >= 0) verdict = `${nA} reaches at least as many churners at both cutoffs, so it stays ahead however often campaigns stop early.`;
+  else if (d1 <= 0 && d2 <= 0) verdict = `${nB} reaches at least as many churners at both cutoffs, so it stays ahead however often campaigns stop early.`;
+  else {
+    pStar = d2 / (d2 - d1);
+    const [full, short] = d2 > 0 ? [nA, nB] : [nB, nA];
+    verdict = `Break-even: <b>${sharePct(pStar)}</b> of campaigns stopping at the top ${pct(s1.c)}. ` +
+      `Below that, ${full} reaches more churners on average; above it, ${short} does.`;
+  }
+  const now = Math.abs(diff) < 0.05 ? "the two tie"
+    : `${diff > 0 ? nA : nB} is ahead by ${Math.abs(diff).toFixed(1)} churners on average`;
+  const opts = sel => names.map(n => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+  box.innerHTML = `<div class="bar"><span class="label">Break-even</span>
+      <select id="beA" aria-label="First model">${opts(state.beA)}</select><span>vs</span>
+      <select id="beB" aria-label="Second model">${opts(state.beB)}</select>
+      <span class="note">Starts with the top two models in the current sort.</span></div>
+    <p>Top ${pct(s1.c)}: ${nA} ${f0(a1)} churners, ${nB} ${f0(b1)}. Top ${pct(s2.c)}: ${nA} ${f0(a2)}, ${nB} ${f0(b2)}.</p>
+    <p>${verdict}</p>
+    <p>At your setting (${sharePct(p)} stop at the top ${pct(s1.c)}), ${now}.</p>`;
+  box.append(beChart(d1, d2, p, pStar, A.name, B.name, s1.c));
+  for (const [key, other] of [["beA", "beB"], ["beB", "beA"]]) $(key).onchange = e => {
+    if (e.target.value === state[other]) state[other] = state[key];  // same model picked: swap
+    state[key] = e.target.value; state.beUser = true; renderBreakeven(lastList); };
+}
+function beChart(d1, d2, p, pStar, nameA, nameB, c1) {
+  const W = 520, H = 160, L = 48, R = 14, T = 14, B = 34;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img",
+    "aria-label": `Average churners reached, ${nameA} minus ${nameB}, by share of campaigns stopping at the top ${pct(c1)}`});
+  const lo = Math.min(0, d1, d2), hi = Math.max(0, d1, d2), pad = (hi - lo || 2) * 0.18;
+  const ya = lo - pad, yb = hi + pad;
+  const xs = v => L + v * (W - L - R), ys = v => T + (yb - v) / (yb - ya) * (H - T - B);
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    el("line", {x1: xs(v), x2: xs(v), y1: T, y2: H - B, stroke: "var(--grid)"}, svg);
+    el("text", {x: xs(v), y: H - B + 14, "text-anchor": "middle"}, svg).textContent = `${v * 100}%`;
+  }
+  el("text", {x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle", style: "font-size:11px"}, svg)
+    .textContent = `Share of campaigns that stop at the top ${pct(c1)}`;
+  el("line", {x1: L, x2: W - R, y1: ys(0), y2: ys(0), stroke: "var(--axis)", "stroke-width": 1}, svg);
+  el("text", {x: L - 6, y: ys(0) + 3, "text-anchor": "end"}, svg).textContent = "0";
+  el("text", {x: L + 6, y: T + 10}, svg).textContent = `↑ ${nameA} ahead`;
+  el("text", {x: L + 6, y: H - B - 6}, svg).textContent = `↓ ${nameB} ahead`;
+  el("line", {x1: xs(0), y1: ys(d2), x2: xs(1), y2: ys(d1), stroke: "var(--series)", "stroke-width": 2}, svg);
+  el("text", {x: L - 6, y: ys(d2) + 3, "text-anchor": "end"}, svg).textContent = `${d2 > 0 ? "+" : ""}${f0(d2)}`;
+  el("text", {x: W - R, y: ys(d1) - 6, "text-anchor": "end"}, svg).textContent = `${d1 > 0 ? "+" : ""}${f0(d1)}`;
+  if (pStar != null) {
+    el("line", {x1: xs(pStar), x2: xs(pStar), y1: T, y2: H - B, stroke: "var(--ink)",
+      "stroke-dasharray": "3 3", opacity: 0.6}, svg);
+    el("text", {x: xs(pStar) + (pStar > 0.8 ? -4 : 4), y: T + 22,
+      "text-anchor": pStar > 0.8 ? "end" : "start"}, svg).textContent = `break-even ${sharePct(pStar)}`;
+  }
+  const cy = ys(p * d1 + (1 - p) * d2);
+  el("circle", {cx: xs(p), cy, r: 5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2}, svg);
+  const hit = el("rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"}, svg);
+  hit.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), q = Math.min(1, Math.max(0, ((e.clientX - r.left) * W / r.width - L) / (W - L - R)));
+    const v = q * d1 + (1 - q) * d2;
+    showTip(`${sharePct(q)} stop at the top ${pct(c1)}<br>${esc(v > 0 ? nameA : nameB)} ahead by ${Math.abs(v).toFixed(1)} churners`, e);
+  });
+  hit.addEventListener("mouseleave", hideTip);
+  return svg;
+}
+
 // ---- render
 function render() {
   hideTip();
   const list = visible().sort(compare);
+  lastList = list;
+  renderBreakeven(list);
   $("nPicked").textContent = state.picked.size;
   $("count").textContent = `Showing ${list.length} of ${MODELS.length} models, sorted by ` +
     state.sorts.filter(s => s.key).map(s => `${BY[s.key].label.replace(/ \(.*\)/, "")} (${s.dir})`).join(", then ");
@@ -514,6 +725,8 @@ function render() {
     list.forEach((m, i) => cards.append(card(m, i + 1, ymax)));
   } else table(list);
 }
+renderScenario();
+renderText();
 render();
 </script>
 </body>
