@@ -266,12 +266,36 @@ function cm(m, c) {  // confusion matrix when the top c are predicted churners
   return {k, tp, fp, fn, tn};
 }
 const onCm = f => (m, c) => { const x = cm(m, c); return x ? f(x, m) : null; };
+// Churners lost to ordering at a stop, on the bars being viewed: the churners in the top c if the
+// highest-churn bars came first, minus the churners actually in the top c. Needs c on a bar boundary.
+function orderLoss(m, c) {
+  if (!m.curve) return null;
+  const bins = displayBins(m), nb = bins.length, kb = c * nb;
+  if (Math.abs(kb - Math.round(kb)) > 1e-6) return {lost: null, aligned: false, nb};
+  const k = Math.round(kb);
+  if (k <= 0 || k >= nb) return {lost: 0, aligned: true, nb};
+  const inside = bins.slice(0, k), outside = bins.slice(k);
+  const actual = inside.reduce((s, b) => s + b.events, 0);
+  const best = [...bins].sort((a, b) => b.rate - a.rate).slice(0, k).reduce((s, b) => s + b.events, 0);
+  let lo = 0, hi = k;  // weakest bar inside, strongest bar outside (1-based numbers below)
+  inside.forEach((b, i) => { if (b.rate < inside[lo].rate) lo = i; });
+  outside.forEach((b, i) => { if (b.rate > bins[hi].rate) hi = k + i; });
+  return {lost: Math.max(0, best - actual), aligned: true, nb, inBar: lo + 1, outBar: hi + 1,
+    crossing: bins[hi].rate > inside[lo].rate};
+}
 // Metric families computed at every point: key, name, short name, value, format, unit, help.
 const FAMILIES = [
   {fam: "ev", name: "Churners in top", short: "Top", f: (m, c) => eventsAt(m, c), fmt: f0, unit: "num",
     help: c => `Churners among the ${pct(c)} highest scores.`},
   {fam: "lift", name: "Lift in top", short: "Lift", f: (m, c) => liftAt(m, c), fmt: f2x, unit: "num",
     help: c => `How many times the overall churn rate the top ${pct(c)} has.`},
+  {fam: "lost", name: "Churners lost to ordering at top", short: "Lost", better: "low", unit: "num",
+    f: (m, c) => orderLoss(m, c)?.lost ?? null,
+    fmtAt: (v, m, c) => { if (v == null) return "–"; const o = orderLoss(m, c);
+      return v > 0 && o.crossing ? `${f0(v)} (bar ${o.outBar} > ${o.inBar})` : f0(v); },
+    help: c => `Churners the top ${pct(c)} would gain if the highest-churn bars came first, on the bars shown. ` +
+      `0 = no bar below the cutoff beats one above it. "–" means the stop is not on a bar boundary: ` +
+      `choose more bars per chart (for example 20 for a 5% stop). Small numbers can be chance.`},
   {fam: "ppv", name: "PPV (precision) at top", short: "PPV", f: onCm(c => ratio(c.tp, c.tp + c.fp)), fmt: fpc, unit: "pct",
     help: c => `Share of the top ${pct(c)} who churned: TP ÷ (TP + FP).`},
   {fam: "npv", name: "NPV at top", short: "NPV", f: onCm(c => ratio(c.tn, c.tn + c.fn)), fmt: fpc, unit: "pct",
@@ -343,7 +367,8 @@ function buildMetrics() {
   for (const F of FAMILIES) for (const p of points()) METRICS.push({
     key: `${F.fam}@${p.id}`, fam: F.fam,
     label: `${F.name} ${pct(p.c)}${p.extra ? " (extra cutoff)" : ""}`, short: `${F.short} ${pct(p.c)}`,
-    get: m => F.f(m, p.c), fmt: F.fmt, unit: F.unit, better: "high",
+    get: m => F.f(m, p.c), fmt: F.fmtAt ? (v, m) => F.fmtAt(v, m, p.c) : F.fmt, unit: F.unit,
+    better: F.better || "high",
     help: F.help(p.c) + (p.extra ? " Extra cutoff, not a campaign stop." : "")});
   METRICS.push(...STATIC,
     {key: "vbar", label: `RankFit-V at ${state.bars} bars`, short: `RankFit-V (${state.bars} bars)`,
@@ -359,7 +384,7 @@ function buildMetrics() {
 }
 
 // ---- state (defaults from the report; a viewer's own changes are remembered below)
-const DEFAULT_CARDS = META.card_metrics || ["expected", "ev", "ppv", "f1", "auc", "prauc", "v", "t"];
+const DEFAULT_CARDS = META.card_metrics || ["expected", "ev", "lost", "ppv", "f1", "auc", "prauc", "v", "t"];
 const state = {
   sorts: [{key: "expected", dir: "best"}, {key: "status", dir: "best"}, {key: "v", dir: "best"}],
   statuses: new Set(Object.keys(STATUS)), minKey: "prauc", minVal: null, q: "", onlyPicked: false,
@@ -407,6 +432,10 @@ function renderText() {
     `(${SCEN.map(s => pct(s.c)).join(" / ")}) among all usable models (or only the models shown, if you choose ` +
     `that under Sort by), and the worst of them. ` +
     `A low worst rank means the model stays competitive however far down the list the team gets.`,
+    `<b>Churners lost to ordering</b> at each stop: compare the bars you call with the bars you don't, on the bars ` +
+    `shown. It is the extra churners the top of the list would hold if the highest-churn bars came first, so 0 ` +
+    `means no bar below the cutoff beats one above it. Swaps entirely inside or entirely outside a stop cost ` +
+    `nothing at that stop. A stop must fall on a bar boundary (for a 5% stop, use 20 or more bars).`,
     `<b>Recommend</b>: keeps models within the tolerance of the best avg churners reached, then puts models ` +
     `without an early rise first, then higher V, then higher T. It is a starting point, not a decision.`,
   `<b>Classification metrics</b> are worked out at every campaign stop ` +

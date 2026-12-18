@@ -46,6 +46,7 @@ CARD_METRICS = {
     "worst",
     "ev",
     "lift",
+    "lost",
     "ppv",
     "npv",
     "sens",
@@ -91,8 +92,8 @@ def gallery_report(
     """Write gallery.html with every chart and return the screening table.
 
     card_metrics sets what each card shows by default, for example
-    ["expected", "ppv", "f1", "auc", "v", "t"]. Per-stop types (ev, lift, ppv,
-    npv, sens, spec, f1, bacc, mcc, acc) show one value at every campaign stop.
+    ["expected", "ppv", "f1", "auc", "v", "t"]. Per-stop types (ev, lift, lost,
+    ppv, npv, sens, spec, f1, bacc, mcc, acc) show one value at every campaign stop.
     extra_cutoff adds one more cutoff, such as 0.05, for the per-stop metrics
     without making it a campaign stop. Viewers can change both in the page,
     and their browser remembers their choices.
