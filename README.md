@@ -60,7 +60,8 @@ in percentage points. rankfit_v is falls / (falls + rises) in event rate
 down the bins, so violation_penalty (1 minus rankfit_v) is the share of the
 chart's movement that goes the wrong way.
 rankfit_t describes overall ordering, with pairs of bins near the top
-counting most. Keep the two scores separate.
+counting most. Keep the two scores separate: V reacts to large rises
+anywhere, T to any swap near the top, so a disagreement is worth a look.
 
 ## Compare staffing scenarios
 

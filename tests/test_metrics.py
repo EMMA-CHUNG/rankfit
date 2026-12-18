@@ -166,6 +166,24 @@ class TestRankFitT:
             assert 0.0 <= result <= 1.0
 
 
+class TestVAndTDiffer:
+    """V measures the size of wrong-way movement, T the order near the top,
+    so the two can point in opposite directions (documented in METHODOLOGY)."""
+
+    SMALL_TOP = [0.200, 0.205, 0.15, 0.11, 0.08, 0.06, 0.04, 0.03, 0.02, 0.01]
+    BIG_LATE = [0.200, 0.180, 0.15, 0.11, 0.08, 0.06, 0.02, 0.09, 0.02, 0.01]
+
+    def test_documented_values(self):
+        assert round(calculate_rankfit_v(self.SMALL_TOP), 3) == 0.975
+        assert round(calculate_rankfit_t(self.SMALL_TOP), 3) == 0.943
+        assert round(calculate_rankfit_v(self.BIG_LATE), 3) == 0.788
+        assert round(calculate_rankfit_t(self.BIG_LATE), 3) == 0.964
+
+    def test_scores_rank_the_two_charts_oppositely(self):
+        assert calculate_rankfit_v(self.SMALL_TOP) > calculate_rankfit_v(self.BIG_LATE)
+        assert calculate_rankfit_t(self.SMALL_TOP) < calculate_rankfit_t(self.BIG_LATE)
+
+
 # ── NaN guards (added in 0.2.1) ───────────────────────────────────────────────
 
 

@@ -33,6 +33,14 @@ alone never change the status.
   top weighting detected early reversals much better than the unweighted
   tau at 10 to 100 bins, at the cost of reacting less to reversals deep in
   the list.
+- V and T usually agree but measure different things: V the size of
+  wrong-way movement wherever it occurs, T whether the most important bins
+  are in order however small the gap. A tiny swap at the top (20.0% then
+  20.5% in bins 1 and 2 of an otherwise declining chart) gives V 0.975 but
+  T 0.943; a large jump deep in the list (2% to 9% at bins 7 and 8) gives
+  V 0.788 but T 0.964. When they disagree, open the chart: a small problem
+  at the top matters if campaigns stop early, a big jump lower down matters
+  if the team gets that far.
 
 These are descriptive summaries. Sampling noise can create rises.
 No statistical testing runs in screen(). RankFitAnalyzer has an optional
