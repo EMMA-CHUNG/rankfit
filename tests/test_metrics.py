@@ -48,14 +48,15 @@ class TestRankFitV:
         assert calculate_rankfit_v([0.10, 0.09, 0.08, 0.07, 0.06]) == 1.0
 
     def test_minor_violation(self):
-        # rates [10, 8, 9, 7, 6]%: violation = 0.01, range = 0.04 -> 0.75
+        # rates [10, 8, 9, 7, 6]%: falls 0.02 + 0.02 + 0.01 = 0.05, rise 0.01
+        # -> 0.05 / 0.06
         result = calculate_rankfit_v([0.10, 0.08, 0.09, 0.07, 0.06])
-        assert abs(result - 0.75) < 1e-9
+        assert abs(result - 0.05 / 0.06) < 1e-9
 
     def test_catastrophic_violation(self):
-        # rates [10, 3, 9, 7, 6]%: violation = 0.06, range = 0.07 -> 0.1428...
+        # rates [10, 3, 9, 7, 6]%: falls 0.07 + 0.02 + 0.01 = 0.10, rise 0.06
         result = calculate_rankfit_v([0.10, 0.03, 0.09, 0.07, 0.06])
-        expected = 1.0 - 0.06 / 0.07
+        expected = 0.10 / 0.16
         assert abs(result - expected) < 1e-9
 
     def test_zero_range_returns_one(self):
@@ -65,16 +66,35 @@ class TestRankFitV:
         assert calculate_rankfit_v([0.10]) == 1.0
 
     def test_score_never_below_zero(self):
-        # Pathological case with huge violations
+        # Pathological case with huge violations: falls 0.98, rises 1.96
         result = calculate_rankfit_v([0.01, 0.99, 0.01, 0.99])
-        assert result >= 0.0
+        assert abs(result - 1 / 3) < 1e-9
+
+    def test_all_rises_returns_zero(self):
+        assert calculate_rankfit_v([0.01, 0.02, 0.05, 0.09]) == 0.0
+
+    def test_fine_bins_do_not_collapse_to_zero(self):
+        # Regression: a range-based penalty summed noise over many bins until
+        # every model scored 0. Falls / (falls + rises) keeps them apart.
+        rng = np.random.default_rng(0)
+        trend = np.linspace(0.20, 0.01, 100)
+        good = np.clip(trend + rng.normal(0, 0.02, 100), 0, 1)
+        noisier = np.clip(trend + rng.normal(0, 0.06, 100), 0, 1)
+        v_good, v_noisy = calculate_rankfit_v(good), calculate_rankfit_v(noisier)
+        assert 0.0 < v_noisy < v_good < 1.0
+
+    def test_given_violations_count_as_rises(self):
+        rates = [0.10, 0.08, 0.09, 0.07, 0.06]
+        assert calculate_rankfit_v(rates, violations=[]) == 1.0
+        assert calculate_rankfit_v(rates, find_violations(rates)) == (
+            calculate_rankfit_v(rates)
+        )
 
     def test_decile_example_from_paper(self):
-        # From Section 4 of the paper:
-        # D2 (0.90) > D1 (0.80), violation = 0.10, range = 0.80 -> 0.875
+        # D2 (0.90) > D1 (0.80): rise 0.10, falls 0.90 - 0.10 = 0.80
         rates = [0.80, 0.90, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.15, 0.10]
         result = calculate_rankfit_v(rates)
-        assert abs(result - 0.875) < 1e-9
+        assert abs(result - 0.80 / 0.90) < 1e-9
 
 
 # ── calculate_rankfit_t ───────────────────────────────────────────────────────

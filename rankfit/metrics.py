@@ -33,9 +33,16 @@ def calculate_rankfit_v(
     """
     Calculate RankFit-V (Violation Score).
 
-    Detects and quantifies segments where a higher-scored bin has a lower
-    actual event rate than a lower-scored bin. Violations are penalised
-    proportionally to their magnitude relative to the total event rate range.
+    The share of the chart's movement that goes the right way. Walking down
+    the bins from highest to lowest score, add the sizes of every fall and
+    every rise in event rate, then
+
+        V = falls / (falls + rises)  =  1 - rises / (falls + rises)
+
+    Rises are violations: a lower-scored bin with a higher event rate than
+    the bin above it. Unlike a range-based penalty, this does not pile up
+    to zero when many fine bins each add a little sampling noise, so it
+    stays comparable across 10, 20, 50 or 100 bins.
 
     Parameters
     ----------
@@ -50,15 +57,23 @@ def calculate_rankfit_v(
     -------
     float
         RankFit-V score in [0, 1]. Higher is better.
-        1.0 = perfectly monotonic ordering, no violations.
-        0.0 = maximum possible violation magnitude.
+        1.0 = no rises (including flat rates, which have no movement at all;
+        RankFit-T reports their missing trend).
+        0.5 = as much rising as falling.
+        0.0 = every movement is a rise.
+
+    Notes
+    -----
+    When ``violations`` is given (for example only the statistically
+    significant ones), rises are the magnitudes of those violations and
+    falls are still every observed fall.
 
     Examples
     --------
     >>> calculate_rankfit_v([0.10, 0.09, 0.08, 0.07, 0.06])
     1.0
     >>> round(calculate_rankfit_v([0.10, 0.08, 0.09, 0.07, 0.06]), 4)
-    0.75
+    0.8333
     """
     event_rates = np.asarray(event_rates, dtype=float)
 
@@ -71,16 +86,16 @@ def calculate_rankfit_v(
     if len(event_rates) < 2:
         return 1.0
 
-    total_range = float(np.max(event_rates) - np.min(event_rates))
-
-    if total_range == 0.0:
-        return 1.0
+    steps = np.diff(event_rates)
+    falls = float(-steps[steps < 0].sum())
 
     if violations is None:
         violations = find_violations(event_rates)
 
-    total_violation = sum(v[4] for v in violations)
-    return float(max(0.0, 1.0 - (total_violation / total_range)))
+    rises = float(sum(v[4] for v in violations))
+    if falls + rises == 0.0:
+        return 1.0
+    return falls / (falls + rises)
 
 
 def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:

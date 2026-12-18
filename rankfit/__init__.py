@@ -7,9 +7,9 @@ It complements AUC by detecting local risk-ranking failures that AUC can miss.
 
 Metrics
 -------
-RankFit-V : Violation score (0–1). Penalises segments where a higher-scored
-            bin has a lower actual event rate than a lower-scored bin.
-            Higher is better. 1.0 = no penalty.
+RankFit-V : Violation score (0–1). The share of the chart's movement that
+            goes the right way: falls / (falls + rises) in event rate,
+            walking down the bins. Higher is better. 1.0 = no rises.
 
 RankFit-T : Trend score (0–1). Measures global monotonic consistency using
             Kendall's tau. Higher is better. 1.0 = perfectly decreasing trend.

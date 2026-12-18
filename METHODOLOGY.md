@@ -12,8 +12,13 @@ class. A zero-event tail can occur in a good ranking. Sparse counts
 alone never change the status.
 
 - n_bumps counts adjacent rises. max_bump_pp measures the largest in percentage points.
-- RankFit-V is max(0, 1 − sum of positive rises / range of bin rates).
-  Flat rates give V = 1. A narrow range can amplify small changes.
+- RankFit-V is falls / (falls + rises): walking down the bins, the share of
+  all movement in event rate that goes the right way. 1 means no rises, 0.5
+  as much rising as falling, 0 only rises. Flat rates have no movement and
+  give V = 1; T reports their missing trend. Because it is a share of
+  movement rather than a penalty against the rate range, V does not pile up
+  to 0 when many fine bins each add sampling noise, so it stays usable at
+  50 or 100 bins. Very thin bins still make every score noisy.
 - RankFit-T is (1 + Kendall tau-b) / 2 for descending bin priority and
   observed event rates. Flat rates give T = 0.5. T measures ordering,
   regardless of whether the decline is linear.

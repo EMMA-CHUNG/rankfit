@@ -38,7 +38,8 @@ class TestScreen(unittest.TestCase):
         self.assertEqual(r.status, "flag")
         self.assertEqual(r.n_bumps, 1)
         self.assertAlmostEqual(r.max_bump_pp, 1)
-        self.assertAlmostEqual(r.violation_penalty, 1 / 85)
+        # One rise of 0.01; falls 0.20 + 0.21 + 3 x 0.10 + 3 x 0.05 = 0.86
+        self.assertAlmostEqual(r.violation_penalty, 0.01 / 0.87)
         self.assertEqual(screen(data, priority_bins=1).iloc[0].status, "check")
         quiet = screen(data, min_bump_pp=2).iloc[0]
         self.assertEqual(quiet.status, "ok")

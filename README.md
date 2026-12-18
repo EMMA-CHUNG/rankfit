@@ -56,7 +56,9 @@ routing only. No minimum lift or statistical test is applied by screen().
 The table includes rows, events, event_rate, top_lift, top_bin_fraction,
 n_bins_effective, min_class_count_per_bin and notes. Sparse bins trigger
 a note only. n_bumps counts increases. max_bump_pp gives the largest rise
-in percentage points. violation_penalty equals 1 minus rankfit_v.
+in percentage points. rankfit_v is falls / (falls + rises) in event rate
+down the bins, so violation_penalty (1 minus rankfit_v) is the share of the
+chart's movement that goes the wrong way.
 rankfit_t describes overall ordering. Keep the two scores separate.
 
 ## Compare staffing scenarios

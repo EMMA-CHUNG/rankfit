@@ -276,7 +276,7 @@ const STATIC = [
   {key: "auc", label: "AUC (ROC)", short: "AUC", get: m => m.auc, fmt: f3, better: "high",
     help: "Chance a random churner outranks a random non-churner. Can look high on very imbalanced data."},
   {key: "v", label: "RankFit-V", short: "V", get: m => m.v, fmt: f3, better: "high",
-    help: "RankFit-V: size of rises, 1 = no rises"},
+    help: "RankFit-V: share of the chart's movement that goes the right way (falls ÷ (falls + rises)); 1 = no rises"},
   {key: "t", label: "RankFit-T", short: "T", get: m => m.t, fmt: f3, better: "high",
     help: "RankFit-T: how consistently bins are ordered, 1 = perfect order"},
   {key: "bump", label: "Largest rise (pp)", short: "Largest rise", get: m => m.max_bump_pp,
@@ -347,8 +347,8 @@ function buildMetrics() {
   METRICS.push(...classMetrics(), ...STATIC,
     {key: "vbar", label: `RankFit-V at ${state.bars} bars`, short: `V (${state.bars} bars)`,
       get: m => vtAt(m)?.v ?? null, fmt: f3, better: "high",
-      help: () => `RankFit-V on the ${state.bars} bars shown: 1 = no rises. ` + (perBar() < 10
-        ? `Only about ${Math.round(perBar())} churners per bar, so random rises push V toward 0 for most models; use T or fewer bars.`
+      help: () => `RankFit-V on the ${state.bars} bars shown: falls ÷ (falls + rises), 1 = no rises. ` + (perBar() < 10
+        ? `Only about ${Math.round(perBar())} churners per bar, so bars are noisy and V reads lower for every model; compare models with each other.`
         : `About ${Math.round(perBar())} churners per bar.`)},
     {key: "tbar", label: `RankFit-T at ${state.bars} bars`, short: `T (${state.bars} bars)`,
       get: m => vtAt(m)?.t ?? null, fmt: f3, better: "high",
@@ -402,7 +402,8 @@ function renderText() {
   `<b>PR-AUC</b> (average precision) summarizes precision across every cutoff and suits rare events; random scores ` +
   `give about the base rate (${META.base_rate == null ? "–" : fpc(META.base_rate)}). <b>AUC</b> (ROC) can look high ` +
   `on very imbalanced data. RankFit itself still uses AUC ≤ 0.5 to give a warning.`,
-  `<b>V</b> (RankFit-V): 1 means churn never rises from one bin to the next; lower means bigger rises. ` +
+  `<b>V</b> (RankFit-V): the share of the chart's movement that goes the right way, falls ÷ (falls + rises) ` +
+  `walking down the bins. 1 means churn never rises; 0.5 means as much rising as falling. ` +
   `<b>T</b> (RankFit-T): 1 means every bin is in the right order.`,
   `<b>Largest rise</b>: the biggest jump in churn rate between neighboring bins, in percentage points.`,
   `<b>Status</b>: ${STATUS.flag.icon} flag = a rise in the first ${META.priority_bins} bin boundaries (open first); ` +
@@ -536,7 +537,7 @@ $("bars").onchange = e => {
   note.hidden = state.bars === META.n_bins;
   note.textContent = `Charts show ${state.bars} bars, about ${Math.round(perBar())} churners per bar. ` +
     `The V and T on each card are now computed on these bars. ` + (perBar() < 10
-      ? `With so few churners per bar, random rises push V to near 0 for most models, so judge by T here. `
+      ? `With so few churners per bar, bars are noisy, so V and T read lower for every model; compare models with each other rather than with 10-bar values. `
       : "") +
     `Status, orange rises and the recommendation still use RankFit's ${META.n_bins}-bin screen.`;
   update();
@@ -734,17 +735,18 @@ function displayBins(m) {
   return out;
 }
 // RankFit-V and RankFit-T on the bars being viewed, with RankFit's formulas:
-// V = max(0, 1 - sum of rises / rate range); T = (1 + Kendall tau-b) / 2.
+// V = falls / (falls + rises); T = (1 + Kendall tau-b) / 2.
 function vtAt(m) {
   if (!m.curve) return null;
   if (m._vt && m._vt.bars === state.bars) return m._vt;
   const r = displayBins(m).map(b => b.rate);
-  let rises = 0, down = 0, up = 0;
-  for (let i = 1; i < r.length; i++) if (r[i] > r[i - 1]) rises += r[i] - r[i - 1];
+  let rises = 0, falls = 0, down = 0, up = 0;
+  for (let i = 1; i < r.length; i++) {
+    if (r[i] > r[i - 1]) rises += r[i] - r[i - 1]; else falls += r[i - 1] - r[i]; }
   for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {
     if (r[j] < r[i]) down++; else if (r[j] > r[i]) up++; }
-  const range = Math.max(...r) - Math.min(...r), pairs = r.length * (r.length - 1) / 2;
-  const v = range > 0 ? Math.max(0, 1 - rises / range) : 1;
+  const pairs = r.length * (r.length - 1) / 2;
+  const v = falls + rises > 0 ? falls / (falls + rises) : 1;
   const tt = down + up ? (1 + (down - up) / Math.sqrt(pairs * (down + up))) / 2 : 0.5;
   m._vt = {bars: state.bars, v, t: tt};
   return m._vt;

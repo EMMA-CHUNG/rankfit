@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- RankFit-V is now falls / (falls + rises) in event rate down the bins,
+  replacing max(0, 1 - rises / rate range). The old penalty summed sampling
+  noise across bins until almost every model scored 0 at 50 or 100 bins;
+  the new share stays comparable from 10 to 100 bins. At 10 bins both rank
+  models alike. Values change: a single 0.70 pp rise against 2.65 pp of
+  falls now scores 0.791 instead of 0.736.
+
 ## [0.4.0]
 
 - Added `screen()` for batch lift chart review. The default reports every
