@@ -123,6 +123,12 @@ details summary { cursor: pointer; font-weight: 600; }
   border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
 .pickmenu label { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
 #evalQuick button { padding: 2px 8px; font-size: 12px; }
+.recpanel { border-left: 4px solid var(--accent); }
+.recpanel h2 { margin: 2px 0 6px; font-size: 20px; display: flex; gap: 10px; align-items: center; }
+.recpanel ul { margin: 6px 0; padding-left: 18px; }
+.recpanel li { margin: 3px 0; }
+.chip.rec { border-color: var(--accent); color: var(--accent); }
+.chip.alt { color: var(--ink-2); }
 </style>
 </head>
 <body>
@@ -130,6 +136,7 @@ details summary { cursor: pointer; font-weight: 600; }
 <h1 id="title"></h1>
 <p class="sub" id="sub"></p>
 <p class="panel err" id="popWarn" role="alert" hidden></p>
+<section class="panel recpanel" id="recPanel" aria-live="polite" aria-label="Recommended model"></section>
 
 <details class="panel" id="scenario" open>
   <summary>Where do campaigns stop?</summary>
@@ -178,6 +185,9 @@ details summary { cursor: pointer; font-weight: 600; }
       within <input type="number" id="recTol" value="2" min="0" max="100" step="0.5"
         aria-label="Tolerance, percent below the best avg churners reached"> % of the best avg churners reached
       <button id="recBtn">Shortlist recommended</button></div>
+    <div class="group"><span class="label">Worst rank among</span>
+      <select id="rankBase" aria-label="Models used for the worst-rank comparison">
+        <option value="all">all usable models</option><option value="shown">models shown</option></select></div>
   </div>
   <p class="note" id="recNote"></p>
 </section>
@@ -303,9 +313,10 @@ function classMetrics() {
 }
 // Stability: each model's rank by churners reached at every stop, among the models shown.
 let RANKS = new Map();
-function computeRanks(list) {
+function computeRanks(list) {  // compared against all usable models unless "models shown" is chosen
   RANKS = new Map();
-  const usable = list.filter(m => m.curve);
+  const base = document.getElementById("rankBase")?.value === "shown" ? list : MODELS;
+  const usable = base.filter(m => m.curve);
   const per = SCEN.map(({c}) => usable.map(m => eventsAt(m, c)));
   usable.forEach((m, i) => {
     const ranks = per.map(vals => 1 + vals.filter(v => v > vals[i]).length);
@@ -319,7 +330,8 @@ function buildMetrics() {
       get: m => RANKS.get(m.name)?.worst ?? null, better: "low",
       fmt: (v, m) => v == null ? "–" : `${v} (${RANKS.get(m.name).ranks.join(" / ")})`,
       help: () => `Rank by churners reached at each stop (${SCEN.map(s => pct(s.c)).join(" / ")}) ` +
-        `among the models shown, and the worst of those. Low = stays competitive however far the team gets.`}];
+        `among ${$("rankBase").value === "shown" ? "the models shown" : "all usable models"}, and the worst of those. ` +
+        `Low = stays competitive however far the team gets.`}];
   SCEN.forEach((s, i) => METRICS.push(
     {key: "ev" + i, label: `Churners in top ${pct(s.c)}`, short: `Top ${pct(s.c)}`,
       get: m => eventsAt(m, SCEN[i].c), fmt: f0, better: "high",
@@ -361,7 +373,8 @@ function renderText() {
     `<b>Top ${SCEN.map(s => pct(s.c)).join(" / ")}</b>: churners among that share of highest-scoring members, ` +
     `then the lift (how many times the overall churn rate those members have).`,
     `<b>Worst rank</b> (stability): each model's rank by churners reached at every stop ` +
-    `(${SCEN.map(s => pct(s.c)).join(" / ")}) among the models shown, and the worst of them. ` +
+    `(${SCEN.map(s => pct(s.c)).join(" / ")}) among all usable models (or only the models shown, if you choose ` +
+    `that under Sort by), and the worst of them. ` +
     `A low worst rank means the model stays competitive however far down the list the team gets.`,
     `<b>Recommend</b>: keeps models within the tolerance of the best avg churners reached, then puts models ` +
     `without an early rise first, then higher V, then higher T. It is a starting point, not a decision.`,
@@ -479,10 +492,11 @@ for (const [k, s] of Object.entries(STATUS)) {
 const $ = id => document.getElementById(id);
 $("recBtn").onclick = () => {
   const r = recommend();
-  state.picked = new Set(r.picks.map(m => m.name));
+  state.picked = new Set([...r.picks, ...r.alts].map(m => m.name));
   state.onlyPicked = true; $("onlyPicked").checked = true; render();
 };
-for (const id of ["recN", "recTol"]) $(id).oninput = () => { $("recNote").textContent = recText(); };
+for (const id of ["recN", "recTol"]) $(id).oninput = () => render();
+$("rankBase").onchange = () => render();
 $("minKey").onchange = e => { state.minKey = e.target.value;
   $("minVal").placeholder = BY[state.minKey].unit === "pct" ? "any %" : "any"; render(); };
 $("minVal").oninput = e => { const v = parseFloat(e.target.value);
@@ -521,22 +535,69 @@ function recommend() {
   const n = Math.max(1, Math.round(+$("recN").value || 5));
   const tol = Math.max(0, +$("recTol").value || 0) / 100;
   const pool = visible(true).filter(m => m.curve && avgReached(m) != null);
-  if (!pool.length) return {picks: [], best: null, near: 0, n, tol};
+  if (!pool.length) return {picks: [], alts: [], best: null, n, tol};
   const best = Math.max(...pool.map(avgReached));
   const isNear = m => avgReached(m) >= best * (1 - tol) - 1e-9;
   const order = (a, b) => (a.status === "flag") - (b.status === "flag")
     || (b.v ?? -1) - (a.v ?? -1) || (b.t ?? -1) - (a.t ?? -1) || avgReached(b) - avgReached(a);
-  const near = pool.filter(isNear).sort(order);
-  const rest = pool.filter(m => !isNear(m)).sort((a, b) => avgReached(b) - avgReached(a));
-  return {picks: [...near, ...rest].slice(0, n), best, near: near.length, n, tol};
+  // Recommended = inside the tolerance. Alternatives (next best by avg churners
+  // reached) only fill the requested count and are labeled as such.
+  const picks = pool.filter(isNear).sort(order).slice(0, n);
+  const alts = pool.filter(m => !picks.includes(m))
+    .sort((a, b) => avgReached(b) - avgReached(a)).slice(0, Math.max(0, n - picks.length));
+  return {picks, alts, best, n, tol};
 }
+let REC = {picks: [], alts: []};
+const recRole = m => REC.picks.includes(m) ? "rec" : REC.alts.includes(m) ? "alt" : null;
 function recText() {
-  const r = recommend();
+  const r = REC;
   if (!r.picks.length) return "No usable models match the current filters.";
-  const fill = r.near < r.n ? ` Only ${r.near} are within the tolerance, so the rest are the next best by avg churners reached.` : "";
+  const alt = r.alts.length ? ` Alternatives outside the tolerance, next best by avg churners reached: ` +
+    `${r.alts.map(m => m.name).join(", ")}.` : "";
   return `Rule: keep models within ${+(r.tol * 100).toFixed(1)}% of the best avg churners reached (${f1(r.best)}), ` +
     `then put models without an early rise (not flagged) first, then higher V, then higher T. ` +
-    `Recommended now: ${r.picks.map(m => m.name).join(", ")}.${fill} Use it as a starting point and still open the charts.`;
+    `Recommended: ${r.picks.map(m => m.name).join(", ")}.${alt} Use it as a starting point and still open the charts.`;
+}
+function rankingVerdict(m) {
+  if (m.status === "flag") return `Early rise near the top of the list (${esc(m.reason.split(" | ")[0])}). Open the chart before choosing.`;
+  if (m.status === "check") return `Rises only below the first ${META.priority_bins} bin boundaries ` +
+    `(first at bins ${m.first_rise}→${m.first_rise + 1}), outside the top of the list.`;
+  return "No rises in churn rate from one bin to the next.";
+}
+function beLine(A, B) {  // break-even sentence for two models, two stops
+  if (SCEN.length !== 2) return "";
+  const [s1, s2] = SCEN;
+  const d1 = eventsAt(A, s1.c) - eventsAt(B, s1.c), d2 = eventsAt(A, s2.c) - eventsAt(B, s2.c);
+  const a = `<b>${esc(A.name)}</b>`, b = `<b>${esc(B.name)}</b>`;
+  if (d1 >= 0 && d2 >= 0) return `${a} reaches at least as many churners at both stops.`;
+  if (d1 <= 0 && d2 <= 0) return `${b} reaches at least as many churners at both stops.`;
+  const p = d2 / (d2 - d1), [full, short] = d2 > 0 ? [a, b] : [b, a];
+  return `Break-even at <b>${sharePct(p)}</b> of campaigns stopping at the top ${pct(s1.c)}: ` +
+    `${short} is ahead above that, ${full} below it.`;
+}
+function renderRecPanel() {
+  const box = $("recPanel"), r = REC;
+  if (!r.picks.length) { box.innerHTML = `<p class="note">No usable models match the current filters.</p>`; return; }
+  const m = r.picks[0], rk = RANKS.get(m.name), runner = r.picks[1];
+  const stops = SCEN.map(s => `top ${pct(s.c)}: ${f0(eventsAt(m, s.c))}`).join(" · ");
+  box.innerHTML = `<span class="label">Recommended model</span>
+    <h2>${esc(m.name)} ${statusChip(m.status)}</h2>
+    <ul>
+      <li>Avg churners reached: <b>${f1(avgReached(m))}</b> (best among the models considered: ${f1(r.best)})</li>
+      <li>Churners reached at ${stops}</li>
+      <li>Ranking: ${rankingVerdict(m)}</li>
+      ${rk ? `<li>Stability: worst rank ${rk.worst} across stops (${rk.ranks.join(" / ")})</li>` : ""}
+      ${runner ? `<li>Runner-up within the tolerance: <b>${esc(runner.name)}</b> (${f1(avgReached(runner))}). ${beLine(m, runner)}</li>`
+        : `<li>No other model is within ${+(r.tol * 100).toFixed(1)}% of the best.</li>`}
+    </ul>
+    <div class="bar"><button id="recOpen">Open ${esc(m.name)}'s chart</button>
+      ${runner && SCEN.length === 2 ? `<button id="recCompare">Compare with ${esc(runner.name)}</button>` : ""}</div>
+    <p class="note">From the rule under Sort by and the settings on this page. Confirm the choice on a later cohort before deploying.</p>`;
+  $("recOpen").onclick = () => go(m.name);
+  if ($("recCompare")) $("recCompare").onclick = () => {
+    state.beA = m.name; state.beB = runner.name; state.beUser = true; render();
+    $("scenario").open = true; $("breakeven").scrollIntoView({behavior: "smooth", block: "center"});
+  };
 }
 function passesMin(m) {  // the filter value is in the units shown (% for rates)
   const x = BY[state.minKey], v = x && x.get(m);
@@ -638,7 +699,7 @@ function card(m, rank, ymax) {
     const x = BY[k];
     return [x.short || x.label, x.fmt(x.get(m), m), typeof x.help === "function" ? x.help() : x.help];
   });
-  d.innerHTML = `<header><span class="rank">#${rank}</span><h3>${esc(m.name)}</h3>${statusChip(m.status)}</header>
+  d.innerHTML = `<header><span class="rank">#${rank}</span><h3>${esc(m.name)}</h3>${recRole(m) === "rec" ? `<span class="chip rec" title="Within the tolerance of the best avg churners reached">★ Recommended</span>` : recRole(m) === "alt" ? `<span class="chip alt" title="Outside the tolerance; fills the requested count">Alternative</span>` : ""}${statusChip(m.status)}</header>
     <div class="stats">${stats.map(([k, v, h]) => `<div${h ? ` title="${esc(h)}"` : ""}><span>${k}${h ? " ⓘ" : ""}</span><b>${v}</b></div>`).join("")}</div>
     <div class="reason" title="${esc(m.reason + (m.notes ? " | " + m.notes : ""))}">${esc(m.reason || (m.notes ? "Note: " + m.notes : ""))}</div>`;
   if (m.bins.length) d.append(liftChart(m, ymax));
@@ -894,6 +955,8 @@ function render() {
   hideTip();
   const list = visible();
   computeRanks(list);
+  REC = recommend();
+  renderRecPanel();
   list.sort(compare);
   lastList = list;
   renderBreakeven(list);
@@ -915,7 +978,12 @@ function render() {
 (() => {
   const usable = MODELS.filter(m => m.curve);
   const ns = usable.map(m => m.n), ts = usable.map(m => m.total);
-  if (new Set(ns).size > 1 || new Set(ts).size > 1) {
+  if (META.same_outcomes === false && new Set(ns).size === 1 && new Set(ts).size === 1) {
+    $("popWarn").textContent = `These models have the same totals, but their outcomes differ row by row, ` +
+      `so the rows may not be the same members in the same order. Rebuild the gallery with one shared ` +
+      `outcome column aligned with every model's scores before comparing churner counts.`;
+    $("popWarn").hidden = false;
+  } else if (new Set(ns).size > 1 || new Set(ts).size > 1) {
     const span = v => { const lo = Math.min(...v), hi = Math.max(...v);
       return lo === hi ? lo.toLocaleString() : `${lo.toLocaleString()}–${hi.toLocaleString()}`; };
     $("popWarn").textContent = `These models were not scored on the same validation set: members ${span(ns)}, ` +

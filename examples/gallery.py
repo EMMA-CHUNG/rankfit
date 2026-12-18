@@ -142,13 +142,29 @@ def gallery_report(
         models.append(model)
 
     usable = [m for m in models if m["curve"]]
+    same_outcomes = True
     if len({(m["n"], m["total"]) for m in usable}) > 1:
+        same_outcomes = False
         warnings.warn(
             "Models have different numbers of members or events, so they were not "
             "scored on the same validation set. Event counts are not comparable "
             "across them; compare rates instead or rebuild on one shared set.",
             stacklevel=2,
         )
+    elif usable:
+        # Same totals can still hide a different row order or different members.
+        ref = np.asarray(charts[usable[0]["name"]][1], dtype=float)
+        if any(
+            not np.array_equal(ref, np.asarray(charts[m["name"]][1], dtype=float))
+            for m in usable[1:]
+        ):
+            same_outcomes = False
+            warnings.warn(
+                "Models have the same totals but their outcomes differ row by row, "
+                "so rows may not be the same members in the same order. Pass one "
+                "shared outcome array, aligned with every model's scores.",
+                stacklevel=2,
+            )
     first = usable[0] if usable else None
     meta = {
         "title": title,
@@ -163,6 +179,7 @@ def gallery_report(
         "base_rate": _number(first["total"] / first["n"]) if first else None,
         "priority_bins": rules.get("priority_bins", 2),
         "grid": GRID,
+        "same_outcomes": same_outcomes,
     }
     payload = json.dumps({"meta": meta, "models": models}, allow_nan=False)
     template = Path(__file__).with_name("gallery_template.html").read_text("utf-8")
