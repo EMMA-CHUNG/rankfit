@@ -176,6 +176,11 @@ details summary { cursor: pointer; font-weight: 600; }
       <button id="clearPicked">Clear</button></div>
     <div class="group"><label class="pick"><input type="checkbox" id="sameScale" checked>
       Same y-scale</label></div>
+    <div class="group"><span class="label">Bars per chart</span>
+      <select id="bars" aria-label="Bars per lift chart"></select></div>
+  </div>
+  <p class="note" id="barsNote" hidden></p>
+  <div class="bar" style="margin-top:10px">
     <div class="group seg"><button id="vCards" aria-pressed="true">Cards</button><button
       id="vTable" aria-pressed="false">Table</button></div>
   </div>
@@ -349,7 +354,7 @@ const state = {
   sorts: [{key: "expected", dir: "best"}, {key: "status", dir: "best"}, {key: "v", dir: "best"}],
   statuses: new Set(Object.keys(STATUS)), minKey: "prauc", minVal: null, q: "", onlyPicked: false,
   picked: new Set(), view: "cards", same: true, sx: "expected", sy: "v", beA: null, beB: null,
-  cardKeys: ["expected", "ev0", "ev1", "worst", "ppv", "f1", "prauc", "v", "t"],
+  cardKeys: ["expected", "ev0", "ev1", "auc", "ppv", "f1", "prauc", "v", "t"], bars: META.n_bins,
 };
 
 // ---- header and "What the numbers mean" (rewritten whenever the scenario changes)
@@ -510,6 +515,21 @@ $("search").oninput = e => { state.q = e.target.value.trim().toLowerCase(); rend
 $("onlyPicked").onchange = e => { state.onlyPicked = e.target.checked; render(); };
 $("clearPicked").onclick = () => { state.picked.clear(); render(); };
 $("sameScale").onchange = e => { state.same = e.target.checked; render(); };
+for (const nb of [...new Set([META.n_bins, 10, 20, 50, 100])].filter(v => META.grid % v === 0 || v === META.n_bins)
+  .sort((a, b) => a - b)) {
+  const label = nb === 10 ? "10 (deciles)" : nb === 20 ? "20 (5% each)" : nb === 100 ? "100 (percentiles)" : String(nb);
+  $("bars").add(new Option(label, nb));
+}
+$("bars").value = state.bars;
+$("bars").onchange = e => {
+  state.bars = +e.target.value;
+  const note = $("barsNote");
+  note.hidden = state.bars === META.n_bins;
+  note.textContent = `Charts show ${state.bars} bars. Orange rises, status, V and T still come from RankFit's ` +
+    `${META.n_bins}-bin screen, so bars here are plain. With about ${Math.round(META.rows * (META.base_rate || 0) / state.bars)} ` +
+    `churners per bar, expect bars to jump around by chance.`;
+  render();
+};
 $("vCards").onclick = () => setView("cards");
 $("vTable").onclick = () => setView("table");
 function setView(v) { state.view = v; $("vCards").setAttribute("aria-pressed", v === "cards");
@@ -686,12 +706,29 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;",
 const NS = "http://www.w3.org/2000/svg";
 function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e; }
+// Bars for the lift chart. The report's own bins (with RankFit's rise colors) when the
+// count matches; otherwise equal slices of the score-ordered list from the stored counts.
+function displayBins(m) {
+  const nb = state.bars;
+  if (nb === META.n_bins || !m.curve || !m.total) return m.bins;
+  const step = META.grid / nb, base = m.total / m.n;
+  const sel = g => Math.ceil(Math.round(m.n * g / META.grid * 1e6) / 1e6);
+  const out = [];
+  for (let i = 0; i < nb; i++) {
+    const g0 = i * step, g1 = (i + 1) * step;
+    const events = m.curve[g1 - 1] - (g0 ? m.curve[g0 - 1] : 0), n = sel(g1) - sel(g0);
+    const rate = n ? events / n : 0;
+    out.push({lift: base ? rate / base : null, rate, n, events, rise: false});
+  }
+  return out;
+}
 function liftChart(m, ymax) {
   const W = 260, H = 130, L = 26, R = 6, T = 14, B = 16;
   const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img",
     "aria-label": `Lift by bin for ${m.name}`});
-  const n = m.bins.length, pw = W - L - R, ph = H - T - B;
-  const top = ymax ?? Math.max(1.2, ...m.bins.map(b => b.lift || 0)) * 1.08;
+  const bins = displayBins(m);
+  const n = bins.length, pw = W - L - R, ph = H - T - B;
+  const top = ymax ?? Math.max(1.2, ...bins.map(b => b.lift || 0)) * 1.08;
   const yv = v => T + ph - (v / top) * ph;
   const step = top > 6 ? Math.ceil(top / 3) : top > 2.5 ? 1 : 0.5;
   for (let v = 0; v <= top; v += step) {
@@ -699,16 +736,18 @@ function liftChart(m, ymax) {
     el("text", {x: L - 4, y: yv(v) + 3, "text-anchor": "end"}, svg).textContent = `${+v.toFixed(1)}×`;
   }
   const bw = pw / n;
-  m.bins.forEach((b, i) => {
+  bins.forEach((b, i) => {
     const g = el("g", {class: "bin", tabindex: 0}, svg);
-    const h = Math.max(0, yv(0) - yv(b.lift || 0)), x = L + i * bw + 1, w = Math.max(1, bw - 2);
+    const h = Math.max(0, yv(0) - yv(b.lift || 0)), gap = n > 30 ? 0.3 : 1, x = L + i * bw + gap, w = Math.max(0.8, bw - 2 * gap);
     const r = Math.min(2, w / 2, h);
     const y0 = yv(0), y1 = y0 - h;
     el("path", {class: "v", fill: b.rise ? "var(--rise)" : "var(--series)",
       d: h > 0 ? `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`
                : `M${x},${y0}H${x + w}`}, g);
     el("rect", {x: L + i * bw, y: T, width: bw, height: ph, fill: "transparent"}, g);
-    const html = `<b>${esc(m.name)} · bin ${i + 1}</b><br>Lift ${f2x(b.lift)} · churn ${(b.rate * 100).toFixed(2)}%`
+    const html = `<b>${esc(m.name)} · ${n === 100 ? "percentile" : "bin"} ${i + 1}</b> ` +
+      `(top ${+(i * 100 / n).toFixed(1)}–${+((i + 1) * 100 / n).toFixed(1)}%)` +
+      `<br>Lift ${f2x(b.lift)} · churn ${(b.rate * 100).toFixed(2)}%`
       + `<br>${b.events.toLocaleString()} of ${b.n.toLocaleString()} members`
       + (b.rise ? `<br><b>Rise</b> from bin ${i}` : "");
     g.addEventListener("mousemove", e => showTip(html, e));
@@ -1010,7 +1049,7 @@ function render() {
   $("count").textContent = `Showing ${list.length} of ${MODELS.length} models, sorted by ` +
     state.sorts.filter(s => s.key).map(s => `${BY[s.key].label.replace(/ \(.*\)/, "")} (${s.dir})`).join(", then ");
   scatter(list);
-  const ymax = state.same ? Math.max(1.2, ...list.flatMap(m => m.bins.map(b => b.lift || 0))) * 1.08 : null;
+  const ymax = state.same ? Math.max(1.2, ...list.flatMap(m => displayBins(m).map(b => b.lift || 0))) * 1.08 : null;
   const cards = $("cards"), tv = $("tableView");
   cards.hidden = state.view !== "cards"; tv.hidden = state.view !== "table";
   if (state.view === "cards") {
