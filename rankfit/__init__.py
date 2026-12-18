@@ -41,7 +41,7 @@ from .metrics import (
 from .screen import screen
 from .visualization import plot_granularity_comparison, plot_ranking_analysis
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __author__ = "Emma Chung"
 __email__ = "hsiaoyin.chung@gmail.com"
 __license__ = "MIT"

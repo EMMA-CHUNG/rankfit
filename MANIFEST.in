@@ -7,3 +7,4 @@ recursive-include tests *.py
 
 include METHODOLOGY.md VALIDATION.md
 recursive-include examples *.py
+include examples/gallery_template.html

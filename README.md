@@ -4,11 +4,15 @@ Screen lift charts in batches and open the ones that need attention first.
 Supply held-out scores (higher means more likely) and binary outcomes.
 
 
-## Install RankFit 0.4.0
+## Install RankFit 0.5.0
 
-For the article examples, install from [GitHub](https://github.com/EMMA-CHUNG/rankfit).
-Download the source ZIP, extract it and run the following command from the
-folder containing pyproject.toml.
+```sh
+python -m pip install rankfit
+```
+
+For the article examples and the gallery, download the source ZIP from
+[GitHub](https://github.com/EMMA-CHUNG/rankfit), extract it and run the
+following from the folder containing pyproject.toml.
 
 ```sh
 python -m pip install .
@@ -62,6 +66,27 @@ chart's movement that goes the wrong way.
 rankfit_t describes overall ordering, with pairs of bins near the top
 counting most. Keep the two scores separate: V reacts to large rises
 anywhere, T to any swap near the top, so a disagreement is worth a look.
+
+## Review every model in a gallery
+
+`examples/gallery.py` writes one self-contained HTML file with every
+model's lift chart and metrics. Open it in a browser; no server is needed.
+
+```python
+import sys; sys.path.insert(0, "examples")
+from gallery import gallery_report
+
+charts = {name: (df[name], df["churned"]) for name in model_columns}
+gallery_report(charts, "gallery.html", capacity_weights={0.10: 0.30, 0.20: 0.70})
+```
+
+In the page, set where campaigns stop and how often, then sort, filter
+and compare. It shows churners reached and a recommended model, the
+break-even between two models, churners lost to ordering at each stop,
+classification metrics at every stop, and charts of 10 to 100 bars.
+`python examples/gallery.py` builds a demo with 100 synthetic models.
+Every model must be scored on the same members in the same row order;
+the gallery warns when they are not.
 
 ## Compare staffing scenarios
 

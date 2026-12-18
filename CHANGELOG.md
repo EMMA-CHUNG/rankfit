@@ -1,6 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-18
+
+- Added `examples/gallery.py`: an interactive HTML gallery of every model's
+  lift chart in one self-contained file. Sort by up to three metrics,
+  filter, switch to a table, and compare models on a trade-off plot that
+  marks the frontier. Set where campaigns stop and how often; churners
+  reached, a break-even between two models, a recommended model with its
+  reasons, churners lost to ordering at each stop, and PPV, NPV,
+  sensitivity, specificity, F1, balanced accuracy, MCC and accuracy at
+  every stop update in the page. Charts show 10 to 100 bars. Viewers'
+  settings are remembered; `card_metrics` and `extra_cutoff` set defaults.
 
 - RankFit-V is now falls / (falls + rises) in event rate down the bins,
   replacing max(0, 1 - rises / rate range). The old penalty summed sampling
