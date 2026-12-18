@@ -66,6 +66,8 @@ chart's movement that goes the wrong way.
 rankfit_t describes overall ordering, with pairs of bins near the top
 counting most. Keep the two scores separate: V reacts to large rises
 anywhere, T to any swap near the top, so a disagreement is worth a look.
+Both depend on the number of bins: compare models at the same n_bins, as
+finer bins add noise that lowers V (toward 0.5) and T for every model.
 
 ## Review every model in a gallery
 

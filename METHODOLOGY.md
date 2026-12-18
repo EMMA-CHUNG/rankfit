@@ -41,6 +41,12 @@ alone never change the status.
   V 0.788 but T 0.964. When they disagree, open the chart: a small problem
   at the top matters if campaigns stop early, a big jump lower down matters
   if the team gets that far.
+- Both scores depend on the number of bins, so compare models at the same
+  granularity. Finer bins can reveal local ranking problems but add
+  sampling noise: random ups and downs push V toward 0.5 and pull T down
+  for every model. In 96 simulated models with about 216 events, the median
+  V fell from 0.89 at 10 bins to 0.52 at 100, and the median T from 0.95 to
+  0.84. A V of 0.6 can be good at 100 bins and poor at 10.
 
 These are descriptive summaries. Sampling noise can create rises.
 No statistical testing runs in screen(). RankFitAnalyzer has an optional
