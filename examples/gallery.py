@@ -41,6 +41,27 @@ def _suffix(fraction):
 
 GRID = 200  # cumulative counts every 0.5% of the list, for what-if cutoffs
 
+CARD_METRICS = {
+    "expected",
+    "worst",
+    "ev",
+    "lift",
+    "ppv",
+    "npv",
+    "sens",
+    "spec",
+    "f1",
+    "bacc",
+    "mcc",
+    "acc",
+    "prauc",
+    "auc",
+    "v",
+    "t",
+    "bump",
+    "first",
+}
+
 
 def _capture_curve(scores, y):
     """Events among the top ceil(n * g / GRID) scores for g = 1..GRID.
@@ -63,9 +84,28 @@ def gallery_report(
     capacity_weights=None,
     action_fractions=None,
     title="Lift chart gallery",
+    card_metrics=None,
+    extra_cutoff=None,
     **rules,
 ):
-    """Write gallery.html with every chart and return the screening table."""
+    """Write gallery.html with every chart and return the screening table.
+
+    card_metrics sets what each card shows by default, for example
+    ["expected", "ppv", "f1", "auc", "v", "t"]. Per-stop types (ev, lift, ppv,
+    npv, sens, spec, f1, bacc, mcc, acc) show one value at every campaign stop.
+    extra_cutoff adds one more cutoff, such as 0.05, for the per-stop metrics
+    without making it a campaign stop. Viewers can change both in the page,
+    and their browser remembers their choices.
+    """
+    if card_metrics is not None:
+        unknown = sorted(set(card_metrics) - CARD_METRICS)
+        if unknown:
+            raise ValueError(
+                f"Unknown card_metrics {unknown}; choose from {sorted(CARD_METRICS)}"
+            )
+        card_metrics = list(card_metrics)
+    if extra_cutoff is not None and not 0 < extra_cutoff <= 1:
+        raise ValueError("extra_cutoff must be a fraction in (0, 1]")
     charts = {str(k): v for k, v in charts.items()}
     if capacity_weights is None and action_fractions is None:
         action_fractions = [0.10, 0.20]
@@ -180,6 +220,8 @@ def gallery_report(
         "priority_bins": rules.get("priority_bins", 2),
         "grid": GRID,
         "same_outcomes": same_outcomes,
+        "card_metrics": card_metrics,
+        "extra_cutoff": extra_cutoff,
     }
     payload = json.dumps({"meta": meta, "models": models}, allow_nan=False)
     template = Path(__file__).with_name("gallery_template.html").read_text("utf-8")
