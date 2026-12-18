@@ -275,9 +275,9 @@ const STATIC = [
     better: "high", help: "Area under the precision-recall curve. Better than AUC for rare events; random scores give about the base rate."},
   {key: "auc", label: "AUC (ROC)", short: "AUC", get: m => m.auc, fmt: f3, better: "high",
     help: "Chance a random churner outranks a random non-churner. Can look high on very imbalanced data."},
-  {key: "v", label: "RankFit-V", short: "V", get: m => m.v, fmt: f3, better: "high",
+  {key: "v", label: "RankFit-V", short: "RankFit-V", get: m => m.v, fmt: f3, better: "high",
     help: "RankFit-V: share of the chart's movement that goes the right way (falls ÷ (falls + rises)); 1 = no rises"},
-  {key: "t", label: "RankFit-T", short: "T", get: m => m.t, fmt: f3, better: "high",
+  {key: "t", label: "RankFit-T", short: "RankFit-T", get: m => m.t, fmt: f3, better: "high",
     help: "RankFit-T: how consistently bins are ordered, 1 = perfect order"},
   {key: "bump", label: "Largest rise (pp)", short: "Largest rise", get: m => m.max_bump_pp,
     fmt: v => v == null ? "–" : v ? v.toFixed(2) + " pp" : "none", better: "low",
@@ -345,12 +345,12 @@ function buildMetrics() {
       get: m => liftAt(m, SCEN[i].c), fmt: f2x, better: "high",
       help: `How many times the overall churn rate the top ${pct(s.c)} has`}));
   METRICS.push(...classMetrics(), ...STATIC,
-    {key: "vbar", label: `RankFit-V at ${state.bars} bars`, short: `V (${state.bars} bars)`,
+    {key: "vbar", label: `RankFit-V at ${state.bars} bars`, short: `RankFit-V (${state.bars} bars)`,
       get: m => vtAt(m)?.v ?? null, fmt: f3, better: "high",
       help: () => `RankFit-V on the ${state.bars} bars shown: falls ÷ (falls + rises), 1 = no rises. ` + (perBar() < 10
         ? `Only about ${Math.round(perBar())} churners per bar, so bars are noisy and V reads lower for every model; compare models with each other.`
         : `About ${Math.round(perBar())} churners per bar.`)},
-    {key: "tbar", label: `RankFit-T at ${state.bars} bars`, short: `T (${state.bars} bars)`,
+    {key: "tbar", label: `RankFit-T at ${state.bars} bars`, short: `RankFit-T (${state.bars} bars)`,
       get: m => vtAt(m)?.t ?? null, fmt: f3, better: "high",
       help: () => `RankFit-T on the ${state.bars} bars shown: 1 = every bar in order, 0.5 = no trend. ` +
         `Stays informative with many bars, but one early swap barely moves it.`});
