@@ -344,10 +344,18 @@ function buildMetrics() {
     {key: "lift" + i, label: `Lift in top ${pct(s.c)}`, short: `Lift ${pct(s.c)}`,
       get: m => liftAt(m, SCEN[i].c), fmt: f2x, better: "high",
       help: `How many times the overall churn rate the top ${pct(s.c)} has`}));
-  METRICS.push(...classMetrics(), ...STATIC);
+  METRICS.push(...classMetrics(), ...STATIC,
+    {key: "vbar", label: `RankFit-V at ${state.bars} bars`, short: `V (${state.bars} bars)`,
+      get: m => vtAt(m)?.v ?? null, fmt: f3, better: "high",
+      help: () => `RankFit-V on the ${state.bars} bars shown: 1 = no rises. ` + (perBar() < 10
+        ? `Only about ${Math.round(perBar())} churners per bar, so random rises push V toward 0 for most models; use T or fewer bars.`
+        : `About ${Math.round(perBar())} churners per bar.`)},
+    {key: "tbar", label: `RankFit-T at ${state.bars} bars`, short: `T (${state.bars} bars)`,
+      get: m => vtAt(m)?.t ?? null, fmt: f3, better: "high",
+      help: () => `RankFit-T on the ${state.bars} bars shown: 1 = every bar in order, 0.5 = no trend. ` +
+        `Stays informative with many bars, but one early swap barely moves it.`});
   BY = Object.fromEntries(METRICS.map(m => [m.key, m]));
 }
-buildMetrics();
 
 // ---- state
 const state = {
@@ -356,6 +364,7 @@ const state = {
   picked: new Set(), view: "cards", same: true, sx: "expected", sy: "v", beA: null, beB: null,
   cardKeys: ["expected", "ev0", "ev1", "auc", "ppv", "f1", "prauc", "v", "t"], bars: META.n_bins,
 };
+buildMetrics();
 
 // ---- header and "What the numbers mean" (rewritten whenever the scenario changes)
 document.getElementById("title").textContent = META.title;
@@ -525,10 +534,12 @@ $("bars").onchange = e => {
   state.bars = +e.target.value;
   const note = $("barsNote");
   note.hidden = state.bars === META.n_bins;
-  note.textContent = `Charts show ${state.bars} bars. Orange rises, status, V and T still come from RankFit's ` +
-    `${META.n_bins}-bin screen, so bars here are plain. With about ${Math.round(META.rows * (META.base_rate || 0) / state.bars)} ` +
-    `churners per bar, expect bars to jump around by chance.`;
-  render();
+  note.textContent = `Charts show ${state.bars} bars, about ${Math.round(perBar())} churners per bar. ` +
+    `The V and T on each card are now computed on these bars. ` + (perBar() < 10
+      ? `With so few churners per bar, random rises push V to near 0 for most models, so judge by T here. `
+      : "") +
+    `Status, orange rises and the recommendation still use RankFit's ${META.n_bins}-bin screen.`;
+  update();
 };
 $("vCards").onclick = () => setView("cards");
 $("vTable").onclick = () => setView("table");
@@ -722,6 +733,23 @@ function displayBins(m) {
   }
   return out;
 }
+// RankFit-V and RankFit-T on the bars being viewed, with RankFit's formulas:
+// V = max(0, 1 - sum of rises / rate range); T = (1 + Kendall tau-b) / 2.
+function vtAt(m) {
+  if (!m.curve) return null;
+  if (m._vt && m._vt.bars === state.bars) return m._vt;
+  const r = displayBins(m).map(b => b.rate);
+  let rises = 0, down = 0, up = 0;
+  for (let i = 1; i < r.length; i++) if (r[i] > r[i - 1]) rises += r[i] - r[i - 1];
+  for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {
+    if (r[j] < r[i]) down++; else if (r[j] > r[i]) up++; }
+  const range = Math.max(...r) - Math.min(...r), pairs = r.length * (r.length - 1) / 2;
+  const v = range > 0 ? Math.max(0, 1 - rises / range) : 1;
+  const tt = down + up ? (1 + (down - up) / Math.sqrt(pairs * (down + up))) / 2 : 0.5;
+  m._vt = {bars: state.bars, v, t: tt};
+  return m._vt;
+}
+const perBar = () => META.rows * (META.base_rate || 0) / state.bars;
 function liftChart(m, ymax) {
   const W = 260, H = 130, L = 26, R = 6, T = 14, B = 16;
   const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img",
@@ -779,7 +807,8 @@ const statusChip = s => `<span class="chip s-${s}"><i></i>${STATUS[s].icon} ${ST
 function card(m, rank, ymax) {
   const d = document.createElement("article");
   d.className = "card"; d.id = "m-" + m.name;
-  const stats = state.cardKeys.filter(k => BY[k]).map(k => {
+  const swap = k => state.bars !== META.n_bins && (k === "v" || k === "t") ? k + "bar" : k;
+  const stats = state.cardKeys.map(swap).filter(k => BY[k]).map(k => {
     const x = BY[k];
     return [x.short || x.label, x.fmt(x.get(m), m), typeof x.help === "function" ? x.help() : x.help];
   });
