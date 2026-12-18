@@ -59,7 +59,8 @@ a note only. n_bumps counts increases. max_bump_pp gives the largest rise
 in percentage points. rankfit_v is falls / (falls + rises) in event rate
 down the bins, so violation_penalty (1 minus rankfit_v) is the share of the
 chart's movement that goes the wrong way.
-rankfit_t describes overall ordering. Keep the two scores separate.
+rankfit_t describes overall ordering, with pairs of bins near the top
+counting most. Keep the two scores separate.
 
 ## Compare staffing scenarios
 

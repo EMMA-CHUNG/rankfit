@@ -18,10 +18,21 @@ alone never change the status.
   give V = 1; T reports their missing trend. Because it is a share of
   movement rather than a penalty against the rate range, V does not pile up
   to 0 when many fine bins each add sampling noise, so it stays usable at
-  50 or 100 bins. Very thin bins still make every score noisy.
-- RankFit-T is (1 + Kendall tau-b) / 2 for descending bin priority and
-  observed event rates. Flat rates give T = 0.5. T measures ordering,
-  regardless of whether the decline is linear.
+  50 or 100 bins. Very thin bins still make every score noisy. V weighs
+  every step equally by position: it penalizes an upward movement wherever
+  it occurs, in proportion to its size. Rises near the top often weigh more
+  only because event rates, and so movements, tend to be larger there.
+- RankFit-T is (1 + weighted Kendall tau) / 2 between bin position and
+  observed event rate, with pairs near the top counting most. Importance is
+  fixed by bin position, not by the observed rates: bin k has weight 1/k and
+  each pair of bins the sum of its two weights (scipy.stats.weightedtau with
+  rank set to the bin position). A swap between bins 1 and 2 therefore
+  lowers T far more than the same swap between the last two bins. Ties count
+  as neither in order nor out of order. Flat rates give T = 0.5. T measures
+  ordering, regardless of whether the decline is linear. In simulations the
+  top weighting detected early reversals much better than the unweighted
+  tau at 10 to 100 bins, at the cost of reacting less to reversals deep in
+  the list.
 
 These are descriptive summaries. Sampling noise can create rises.
 No statistical testing runs in screen(). RankFitAnalyzer has an optional

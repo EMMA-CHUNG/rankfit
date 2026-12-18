@@ -333,7 +333,7 @@ const STATIC = [
   {key: "v", label: "RankFit-V", short: "RankFit-V", get: m => m.v, fmt: f3, better: "high",
     help: "RankFit-V: share of the chart's movement that goes the right way (falls ÷ (falls + rises)); 1 = no rises"},
   {key: "t", label: "RankFit-T", short: "RankFit-T", get: m => m.t, fmt: f3, better: "high",
-    help: "RankFit-T: how consistently bins are ordered, 1 = perfect order"},
+    help: "RankFit-T: how consistently bins are ordered, with pairs near the top counting most; 1 = perfect order"},
   {key: "bump", label: "Largest rise (pp)", short: "Largest rise", get: m => m.max_bump_pp,
     fmt: v => v == null ? "–" : v ? v.toFixed(2) + " pp" : "none", better: "low",
     help: "Largest increase in churn rate from one bin to the next, in percentage points"},
@@ -379,7 +379,7 @@ function buildMetrics() {
     {key: "tbar", label: `RankFit-T at ${state.bars} bars`, short: `RankFit-T (${state.bars} bars)`,
       get: m => vtAt(m)?.t ?? null, fmt: f3, better: "high",
       help: () => `RankFit-T on the ${state.bars} bars shown: 1 = every bar in order, 0.5 = no trend. ` +
-        `Stays informative with many bars, but one early swap barely moves it.`});
+        `Pairs near the top count most, so a swap among the first bars lowers it the most.`});
   BY = Object.fromEntries(METRICS.map(m => [m.key, m]));
 }
 
@@ -451,7 +451,9 @@ function renderText() {
   `on very imbalanced data. RankFit itself still uses AUC ≤ 0.5 to give a warning.`,
   `<b>V</b> (RankFit-V): the share of the chart's movement that goes the right way, falls ÷ (falls + rises) ` +
   `walking down the bins. 1 means churn never rises; 0.5 means as much rising as falling. ` +
-  `<b>T</b> (RankFit-T): 1 means every bin is in the right order.`,
+  `<b>T</b> (RankFit-T): how consistently the bins are ordered, with pairs near the top counting most ` +
+  `(a weighted Kendall's tau). 1 means every bin is in the right order, 0.5 no trend; a swap between bins ` +
+  `1 and 2 lowers it far more than the same swap further down.`,
   `<b>Largest rise</b>: the biggest jump in churn rate between neighboring bins, in percentage points.`,
   `<b>Status</b>: ${STATUS.flag.icon} flag = a rise in the first ${META.priority_bins} bin boundaries (open first); ` +
   `${STATUS.check.icon} check = a rise only farther down; ${STATUS.ok.icon} ok = no rises; ` +
@@ -778,19 +780,20 @@ function displayBins(m) {
   return out;
 }
 // RankFit-V and RankFit-T on the bars being viewed, with RankFit's formulas:
-// V = falls / (falls + rises); T = (1 + Kendall tau-b) / 2.
+// V = falls / (falls + rises); T = (1 + weighted Kendall tau) / 2, where the pair of bins i above j
+// has weight 1/(i+1) + 1/(j+1) (bin 1 counts most) and tied rates count as neither.
 function vtAt(m) {
   if (!m.curve) return null;
   if (m._vt && m._vt.bars === state.bars) return m._vt;
   const r = displayBins(m).map(b => b.rate);
-  let rises = 0, falls = 0, down = 0, up = 0;
+  let rises = 0, falls = 0, num = 0, wAll = 0, wUntied = 0;
   for (let i = 1; i < r.length; i++) {
     if (r[i] > r[i - 1]) rises += r[i] - r[i - 1]; else falls += r[i - 1] - r[i]; }
   for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {
-    if (r[j] < r[i]) down++; else if (r[j] > r[i]) up++; }
-  const pairs = r.length * (r.length - 1) / 2;
+    const w = 1 / (i + 1) + 1 / (j + 1), s = Math.sign(r[i] - r[j]);
+    num += w * s; wAll += w; if (s !== 0) wUntied += w; }
   const v = falls + rises > 0 ? falls / (falls + rises) : 1;
-  const tt = down + up ? (1 + (down - up) / Math.sqrt(pairs * (down + up))) / 2 : 0.5;
+  const tt = wUntied > 0 ? Math.min(1, Math.max(0, (1 + num / Math.sqrt(wAll * wUntied)) / 2)) : 0.5;
   m._vt = {bars: state.bars, v, t: tt};
   return m._vt;
 }

@@ -11,8 +11,9 @@ RankFit-V : Violation score (0–1). The share of the chart's movement that
             goes the right way: falls / (falls + rises) in event rate,
             walking down the bins. Higher is better. 1.0 = no rises.
 
-RankFit-T : Trend score (0–1). Measures global monotonic consistency using
-            Kendall's tau. Higher is better. 1.0 = perfectly decreasing trend.
+RankFit-T : Trend score (0–1). How consistently the bins are ordered, using a
+            weighted Kendall's tau in which pairs near the top count most.
+            Higher is better. 1.0 = perfectly decreasing trend.
 
 Quick start
 -----------

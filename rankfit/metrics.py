@@ -102,12 +102,17 @@ def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:
     """
     Calculate RankFit-T (Trend Score).
 
-    Measures global monotonic consistency between bin order and event rates
-    using Kendall's rank correlation coefficient (tau).
+    Measures how consistently the bins are ordered, with pairs near the top
+    counting most. It is (1 + tau) / 2, where tau is the weighted Kendall
+    rank correlation (Vigna, 2015; ``scipy.stats.weightedtau``) between bin
+    position and event rate. Importance is set by bin position, not by the
+    observed rates: bin 1 has weight 1, bin 2 weight 1/2, bin k weight 1/k,
+    and each pair of bins is weighted by the sum of its two weights. So a
+    swap between bins 1 and 2 lowers T far more than the same swap between
+    the last two bins. Tied rates count as neither in order nor out of order.
 
-    The bin index vector is negated before computing tau so that a perfectly
-    decreasing event rate sequence (bin 0 highest, bin n-1 lowest) yields
-    tau = +1, which maps to RankFit-T = 1.0.
+    The bin position vector is negated so that a perfectly decreasing event
+    rate sequence (bin 1 highest) yields tau = +1, i.e. RankFit-T = 1.0.
 
     Parameters
     ----------
@@ -120,7 +125,7 @@ def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:
     float
         RankFit-T score in [0, 1]. Higher is better.
         1.0 = perfectly decreasing trend.
-        0.5 = no discernible trend.
+        0.5 = no discernible trend (including flat rates).
         0.0 = perfectly increasing trend (worst possible).
 
     Examples
@@ -129,7 +134,7 @@ def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:
     1.0
     >>> rates = [0.80, 0.90, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.15, 0.10]
     >>> round(calculate_rankfit_t(rates), 3)
-    0.978
+    0.943
     """
     event_rates = np.asarray(event_rates, dtype=float)
 
@@ -142,20 +147,17 @@ def calculate_rankfit_t(event_rates: npt.ArrayLike) -> float:
     if len(event_rates) < 2:
         return 1.0
 
-    # Kendall tau-b with distinct bin indices. Count only, no p-values.
     if not np.isfinite(event_rates).all():
         raise ValueError("Event rates must be finite")
-    pairs = len(event_rates) * (len(event_rates) - 1) // 2
-    down = up = 0
-    for i, rate in enumerate(event_rates):
-        later = event_rates[i + 1 :]
-        down += int(np.count_nonzero(later < rate))
-        up += int(np.count_nonzero(later > rate))
-    if not down + up:
-        return 0.5
-    tau = (down - up) / (pairs * (down + up)) ** 0.5
+    if np.all(event_rates == event_rates[0]):
+        return 0.5  # flat: no ordering to measure
 
-    return float((tau + 1.0) / 2.0)
+    # Weighted Kendall tau with importance fixed by bin position (bin 1 first),
+    # hyperbolic weights 1 / (position + 1). Count only, no p-values.
+    position = np.arange(len(event_rates))
+    tau = stats.weightedtau(-position, event_rates, rank=position)[0]
+
+    return float(min(1.0, max(0.0, (tau + 1.0) / 2.0)))
 
 
 def find_violations(event_rates: npt.ArrayLike) -> List[Violation]:

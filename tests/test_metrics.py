@@ -100,6 +100,19 @@ class TestRankFitV:
 # ── calculate_rankfit_t ───────────────────────────────────────────────────────
 
 
+def _weighted_t(rates):
+    """Hand-written top-weighted RankFit-T, independent of scipy: each pair of
+    bins (i above j) has weight 1/(i+1) + 1/(j+1); tied rates count as 0."""
+    r = np.asarray(rates, dtype=float)
+    num = dx = dy = 0.0
+    for i in range(len(r)):
+        for j in range(i + 1, len(r)):
+            w = 1 / (i + 1) + 1 / (j + 1)
+            s = np.sign(r[i] - r[j])
+            num, dx, dy = num + w * s, dx + w, dy + w * (s != 0)
+    return 0.5 if dy == 0 else (1 + num / np.sqrt(dx * dy)) / 2
+
+
 class TestRankFitT:
     def test_perfect_decreasing_returns_one(self):
         result = calculate_rankfit_t([0.10, 0.09, 0.08, 0.07, 0.06])
@@ -110,16 +123,37 @@ class TestRankFitT:
         assert abs(result - 0.0) < 1e-9
 
     def test_minor_violation_five_bins(self):
-        # [10, 8, 9, 7, 6]: C=9, D=1, tau=0.8 -> 0.9
-        result = calculate_rankfit_t([0.10, 0.08, 0.09, 0.07, 0.06])
-        assert abs(result - 0.9) < 1e-9
+        # [10, 8, 9, 7, 6]: one swapped pair (bins 2 and 3), weight 1/2 + 1/3
+        rates = [0.10, 0.08, 0.09, 0.07, 0.06]
+        result = calculate_rankfit_t(rates)
+        assert abs(result - _weighted_t(rates)) < 1e-12
+        assert abs(result - 0.90876) < 1e-5
 
     def test_decile_example_from_paper(self):
-        # C=44, D=1, tau=43/45=0.9556 -> RankFit-T=0.9778
+        # One swap at the very top (bins 1 and 2), the heaviest pair -> 0.943
         rates = [0.80, 0.90, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.15, 0.10]
         result = calculate_rankfit_t(rates)
-        expected = (43 / 45 + 1.0) / 2.0
-        assert abs(result - expected) < 1e-6
+        assert abs(result - _weighted_t(rates)) < 1e-12
+        assert abs(result - 0.943097) < 1e-6
+
+    def test_swap_at_top_costs_more_than_at_bottom(self):
+        base = np.linspace(0.10, 0.01, 10)
+        top, bottom = base.copy(), base.copy()
+        top[[0, 1]] = top[[1, 0]]
+        bottom[[8, 9]] = bottom[[9, 8]]
+        t_top, t_bottom = calculate_rankfit_t(top), calculate_rankfit_t(bottom)
+        assert t_top < t_bottom < 1.0
+
+    def test_flat_rates_return_half(self):
+        assert calculate_rankfit_t([0.05, 0.05, 0.05]) == 0.5
+
+    def test_ties_and_random_rates_match_reference(self):
+        rng = np.random.default_rng(1)
+        cases = [[0.10, 0.05, 0.02, 0.0, 0.0, 0.0], [0.02, 0.02, 0.03, 0.01]]
+        cases += [rng.random(n).round(2) for n in (3, 10, 20, 50) for _ in range(5)]
+        cases += [np.round(rng.random(20) * 3) / 10 for _ in range(10)]
+        for rates in cases:
+            assert abs(calculate_rankfit_t(rates) - _weighted_t(rates)) < 1e-12
 
     def test_single_bin_returns_one(self):
         assert calculate_rankfit_t([0.10]) == 1.0

@@ -8,6 +8,11 @@
   the new share stays comparable from 10 to 100 bins. At 10 bins both rank
   models alike. Values change: a single 0.70 pp rise against 2.65 pp of
   falls now scores 0.791 instead of 0.736.
+- RankFit-T is now a top-weighted Kendall's tau: bin k has weight 1/k and
+  importance is fixed by bin position, so a swap between bins 1 and 2
+  lowers T far more than one between the last two bins. It replaces the
+  unweighted tau-b. A single swap of bins 1 and 2 in ten bins now scores
+  0.943 instead of 0.978.
 
 ## [0.4.0]
 
