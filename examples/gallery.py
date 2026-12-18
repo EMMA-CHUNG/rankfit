@@ -9,6 +9,10 @@ scatter plot. Replace demo_charts() with your own {label: (scores, y)} mapping.
 The cutoffs and weights you pass are only the starting scenario. In the page,
 change where campaigns stop and every count, sort and chart updates. What-if
 cutoffs use a 0.5% grid of the list.
+
+Classification metrics (PPV, NPV, sensitivity, specificity, F1, balanced
+accuracy, MCC, accuracy) treat the top X% of scores as predicted events, with
+X chosen in the page. PR-AUC is scikit-learn's average precision.
 """
 
 import json
@@ -18,6 +22,7 @@ from html import escape
 from pathlib import Path
 
 import numpy as np
+from sklearn.metrics import average_precision_score
 
 from rankfit import RankFitAnalyzer, screen
 
@@ -87,6 +92,7 @@ def gallery_report(
             "reason": row["reason"] or "",
             "notes": row["notes"] or "",
             "auc": _number(row.get("auc")),
+            "prauc": None,
             "expected": _number(row.get("expected_events")),
             "v": _number(row.get("rankfit_v")),
             "t": _number(row.get("rankfit_t")),
@@ -131,6 +137,8 @@ def gallery_report(
                 first_rise = min(v.bin_i for v in metrics["raw_violations"])
                 model["first_rise"] = first_rise + 1
             model["curve"] = _capture_curve(scores, y)
+            pr_auc = average_precision_score(y, np.asarray(scores, dtype=float))
+            model["prauc"] = _number(pr_auc)
         models.append(model)
 
     first = next((m for m in models if m["curve"]), None)

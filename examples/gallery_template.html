@@ -114,6 +114,15 @@ details summary { cursor: pointer; font-weight: 600; }
 #breakeven { border-top: 1px solid var(--grid); margin-top: 12px; padding-top: 10px; }
 #breakeven p { margin: 6px 0; }
 #breakeven svg { max-width: 520px; display: block; }
+.pickmenu { position: relative; }
+.pickmenu summary { font-weight: 400; border: 1px solid var(--axis); border-radius: 6px;
+  padding: 4px 10px; list-style: none; }
+.pickmenu summary::after { content: " ▾"; }
+.pickmenu > div { position: absolute; z-index: 5; top: 110%; left: 0; width: 300px;
+  max-height: 340px; overflow: auto; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.pickmenu label { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+#evalQuick button { padding: 2px 8px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -133,6 +142,14 @@ details summary { cursor: pointer; font-weight: 600; }
   <div id="breakeven"></div>
 </details>
 
+<details class="panel" id="clsPanel" open>
+  <summary>Classification metrics</summary>
+  <div class="srow">Treat the top <input type="number" id="evalCut" min="0.5" max="100" step="0.5"
+      aria-label="Classification cutoff, percent of members"> % of scores as predicted churners
+    <span class="group" id="evalQuick"></span><span id="evalMsg" class="err" role="status"></span></div>
+  <p class="note" id="cmNote"></p>
+</details>
+
 <details class="panel" id="glossary" open></details>
 
 <section class="panel" aria-label="Sort and filter">
@@ -141,8 +158,10 @@ details summary { cursor: pointer; font-weight: 600; }
   </div>
   <div class="bar" style="margin-top:10px">
     <div class="group filters" id="statusFilter"><span class="label">Status</span></div>
-    <div class="group"><span class="label">Min AUC</span>
-      <input type="number" id="minAuc" step="0.01" min="0" max="1" placeholder="any"></div>
+    <div class="group"><span class="label">At least</span>
+      <select id="minKey" aria-label="Filter metric"></select>
+      <input type="number" id="minVal" step="any" placeholder="any" aria-label="Minimum value"></div>
+    <details class="pickmenu"><summary>Card metrics</summary><div id="cardKeys"></div></details>
     <div class="group"><input type="search" id="search" placeholder="Model name"></div>
     <div class="group"><label class="pick"><input type="checkbox" id="onlyPicked">
       Shortlist only (<span id="nPicked">0</span>)</label>
@@ -210,31 +229,80 @@ function avgReached(m) {
   return m.curve ? SCEN.reduce((s, x) => s + x.w * eventsAt(m, x.c), 0) : null;
 }
 
-// Metric catalog: better = which direction is good. Rebuilt when the scenario changes.
+// ---- classification cutoff: the top EVAL share of scores counts as "predicted churner"
+let EVAL = META.cutoffs[0];
+const fpc = v => v == null ? "–" : (v * 100).toFixed(1) + "%";
+const ratio = (a, b) => b > 0 ? a / b : null;
+function cm(m) {  // confusion matrix at the classification cutoff
+  if (!m.curve || !m.total) return null;
+  const k = selectedAt(m, EVAL), tp = eventsAt(m, EVAL);
+  const fp = k - tp, fn = m.total - tp, tn = m.n - k - fn;
+  return {k, tp, fp, fn, tn};
+}
+const onCm = f => m => { const c = cm(m); return c ? f(c, m) : null; };
+
+// Metric catalog: better = which direction is good; unit "pct" shows and filters as %.
+// short and help are used on the cards. Rebuilt when the scenario or cutoff changes.
 let METRICS = [], BY = {};
-const STATIC = [];
-STATIC.push(
-  {key: "status", label: "Status (fewest problems first)",
+const STATIC = [
+  {key: "status", label: "Status (fewest problems first)", short: "Status",
     get: m => STATUS[m.status].rank, fmt: (v, m) => m.status, better: "low"},
-  {key: "auc", label: "AUC", get: m => m.auc, fmt: f3, better: "high"},
-  {key: "v", label: "RankFit-V", get: m => m.v, fmt: f3, better: "high"},
-  {key: "t", label: "RankFit-T", get: m => m.t, fmt: f3, better: "high"},
-  {key: "bump", label: "Largest rise (pp)", get: m => m.max_bump_pp,
-    fmt: v => v == null ? "–" : v ? v.toFixed(2) : "none", better: "low"},
-  {key: "first", label: "First rise (later is better)",
+  {key: "prauc", label: "PR-AUC (average precision)", short: "PR-AUC", get: m => m.prauc, fmt: f3,
+    better: "high", help: "Area under the precision-recall curve. Better than AUC for rare events; random scores give about the base rate."},
+  {key: "auc", label: "AUC (ROC)", short: "AUC", get: m => m.auc, fmt: f3, better: "high",
+    help: "Chance a random churner outranks a random non-churner. Can look high on very imbalanced data."},
+  {key: "v", label: "RankFit-V", short: "V", get: m => m.v, fmt: f3, better: "high",
+    help: "RankFit-V: size of rises, 1 = no rises"},
+  {key: "t", label: "RankFit-T", short: "T", get: m => m.t, fmt: f3, better: "high",
+    help: "RankFit-T: how consistently bins are ordered, 1 = perfect order"},
+  {key: "bump", label: "Largest rise (pp)", short: "Largest rise", get: m => m.max_bump_pp,
+    fmt: v => v == null ? "–" : v ? v.toFixed(2) + " pp" : "none", better: "low",
+    help: "Largest increase in churn rate from one bin to the next, in percentage points"},
+  {key: "first", label: "First rise (later is better)", short: "First rise",
     get: m => m.bins.length ? (m.first_rise ?? Infinity) : null,
     fmt: (v, m) => m.first_rise ? `${m.first_rise}→${m.first_rise + 1}` : (m.bins.length ? "none" : "–"),
-    better: "high"},
-  {key: "name", label: "Name", get: m => m.name, fmt: v => v, better: "low"},
-);
+    better: "high", help: "First bin boundary where the churn rate rises"},
+  {key: "name", label: "Name", short: "Name", get: m => m.name, fmt: v => v, better: "low"},
+];
+function classMetrics() {
+  const at = `at top ${pct(EVAL)}`;
+  const def = (key, name, short, f, help, unit = "pct", fmt = fpc) =>
+    ({key, label: `${name} ${at}`, short: `${short} ${pct(EVAL)}`, get: onCm(f), fmt, unit,
+      better: "high", help: `${help} Predicted churner = top ${pct(EVAL)} of scores.`});
+  return [
+    def("ppv", "PPV (precision)", "PPV", c => ratio(c.tp, c.tp + c.fp),
+      "Share of predicted churners who churned: TP ÷ (TP + FP)."),
+    def("npv", "NPV", "NPV", c => ratio(c.tn, c.tn + c.fn),
+      "Share of predicted stayers who stayed: TN ÷ (TN + FN)."),
+    def("sens", "Sensitivity (recall)", "Sens", c => ratio(c.tp, c.tp + c.fn),
+      "Share of all churners caught: TP ÷ (TP + FN)."),
+    def("spec", "Specificity", "Spec", c => ratio(c.tn, c.tn + c.fp),
+      "Share of all stayers correctly left out: TN ÷ (TN + FP)."),
+    def("f1", "F1", "F1", c => ratio(2 * c.tp, 2 * c.tp + c.fp + c.fn),
+      "Balance of PPV and sensitivity: 2TP ÷ (2TP + FP + FN).", "num", f3),
+    def("bacc", "Balanced accuracy", "Bal acc", c => {
+      const se = ratio(c.tp, c.tp + c.fn), sp = ratio(c.tn, c.tn + c.fp);
+      return se == null || sp == null ? null : (se + sp) / 2; },
+      "Average of sensitivity and specificity."),
+    def("mcc", "MCC", "MCC", c => {
+      const d = Math.sqrt((c.tp + c.fp) * (c.tp + c.fn) * (c.tn + c.fp) * (c.tn + c.fn));
+      return d > 0 ? (c.tp * c.tn - c.fp * c.fn) / d : null; },
+      "Matthews correlation, from −1 to 1; 0 is no better than chance. Robust to imbalance.", "num", f3),
+    def("acc", "Accuracy", "Acc", c => (c.tp + c.tn) / (c.tp + c.fp + c.fn + c.tn),
+      "Share classified correctly. Misleading when churn is rare: predicting nobody churns scores high."),
+  ];
+}
 function buildMetrics() {
-  METRICS = [{key: "expected", label: "Avg churners reached", get: avgReached, fmt: f1, better: "high"}];
+  METRICS = [{key: "expected", label: "Avg churners reached", short: "Avg reached",
+    get: avgReached, fmt: f1, better: "high", help: () => AVG_HELP}];
   SCEN.forEach((s, i) => METRICS.push(
-    {key: "ev" + i, label: `Churners in top ${pct(s.c)}`,
-      get: m => eventsAt(m, SCEN[i].c), fmt: f0, better: "high"},
-    {key: "lift" + i, label: `Lift in top ${pct(s.c)}`,
-      get: m => liftAt(m, SCEN[i].c), fmt: f2x, better: "high"}));
-  METRICS.push(...STATIC);
+    {key: "ev" + i, label: `Churners in top ${pct(s.c)}`, short: `Top ${pct(s.c)}`,
+      get: m => eventsAt(m, SCEN[i].c), fmt: f0, better: "high",
+      help: `Churners among the ${pct(s.c)} highest scores`},
+    {key: "lift" + i, label: `Lift in top ${pct(s.c)}`, short: `Lift ${pct(s.c)}`,
+      get: m => liftAt(m, SCEN[i].c), fmt: f2x, better: "high",
+      help: `How many times the overall churn rate the top ${pct(s.c)} has`}));
+  METRICS.push(...classMetrics(), ...STATIC);
   BY = Object.fromEntries(METRICS.map(m => [m.key, m]));
 }
 buildMetrics();
@@ -242,8 +310,9 @@ buildMetrics();
 // ---- state
 const state = {
   sorts: [{key: "expected", dir: "best"}, {key: "status", dir: "best"}, {key: "v", dir: "best"}],
-  statuses: new Set(Object.keys(STATUS)), minAuc: null, q: "", onlyPicked: false,
+  statuses: new Set(Object.keys(STATUS)), minKey: "prauc", minVal: null, q: "", onlyPicked: false,
   picked: new Set(), view: "cards", same: true, sx: "expected", sy: "v", beA: null, beB: null,
+  cardKeys: ["expected", "ev0", "ev1", "ppv", "sens", "f1", "prauc", "v", "bump"],
 };
 
 // ---- header and "What the numbers mean" (rewritten whenever the scenario changes)
@@ -266,7 +335,16 @@ function renderText() {
     `, so it equals <code>${avgFormula()}</code>. It counts churners reached, not members contacted, and not churners saved.`,
     `<b>Top ${SCEN.map(s => pct(s.c)).join(" / ")}</b>: churners among that share of highest-scoring members, ` +
     `then the lift (how many times the overall churn rate those members have).`,
-  `<b>AUC</b>: how well the score separates churners from non-churners over the whole list.`,
+  `<b>At the classification cutoff (top ${pct(EVAL)})</b>, the top ${pct(EVAL)} of scores count as predicted churners ` +
+  `and everyone else as predicted stayers. TP = predicted churners who churned, FP = predicted churners who stayed, ` +
+  `FN = churners missed, TN = stayers correctly left out. ` +
+  `<b>PPV</b> (precision) = TP ÷ (TP + FP); <b>NPV</b> = TN ÷ (TN + FN); <b>sensitivity</b> (recall) = TP ÷ (TP + FN); ` +
+  `<b>specificity</b> = TN ÷ (TN + FP); <b>F1</b> = 2TP ÷ (2TP + FP + FN); <b>balanced accuracy</b> = average of ` +
+  `sensitivity and specificity; <b>MCC</b> runs from −1 to 1, with 0 meaning no better than chance. ` +
+  `<b>Accuracy</b> is shown for completeness but is misleading when churn is rare.`,
+  `<b>PR-AUC</b> (average precision) summarizes precision across every cutoff and suits rare events; random scores ` +
+  `give about the base rate (${META.base_rate == null ? "–" : fpc(META.base_rate)}). <b>AUC</b> (ROC) can look high ` +
+  `on very imbalanced data. RankFit itself still uses AUC ≤ 0.5 to give a warning.`,
   `<b>V</b> (RankFit-V): 1 means churn never rises from one bin to the next; lower means bigger rises. ` +
   `<b>T</b> (RankFit-T): 1 means every bin is in the right order.`,
   `<b>Largest rise</b>: the biggest jump in churn rate between neighboring bins, in percentage points.`,
@@ -279,6 +357,24 @@ function renderText() {
   box.innerHTML = `<summary>What the numbers mean</summary><ul>${glossary.map(g => `<li>${g}</li>`).join("")}</ul>`;
   box.open = open;
   document.getElementById("scenFormula").innerHTML = `Avg churners reached = <code>${avgFormula()}</code>`;
+  // classification cutoff panel
+  $("evalCut").value = +(EVAL * 100).toFixed(1);
+  const quick = $("evalQuick"); quick.innerHTML = "";
+  if (SCEN.length) quick.append(Object.assign(document.createElement("span"),
+    {className: "label", textContent: "use a stop"}));
+  for (const {c} of SCEN) {
+    const b = document.createElement("button"); b.textContent = pct(c);
+    b.setAttribute("aria-pressed", String(near(c, EVAL)));
+    b.onclick = () => setEval(c); quick.append(b);
+  }
+  const k = META.rows ? Math.ceil(Math.round(META.rows * EVAL * 1e6) / 1e6) : 0;
+  $("cmNote").textContent = `The top ${pct(EVAL)} (${k.toLocaleString()} of ${META.rows.toLocaleString()} members) ` +
+    `count as predicted churners. PPV, NPV, sensitivity, specificity, F1, balanced accuracy, MCC and accuracy ` +
+    `use this cutoff; pick them under Sort by, Card metrics, the filter or the trade-off view.`;
+}
+function setEval(c) {
+  $("evalMsg").textContent = "";
+  EVAL = c; update();
 }
 
 // ---- controls
@@ -297,6 +393,27 @@ function refreshMenus() {
     state.sorts[i].key = fillSelect(sel, i > 0, [], i ? "" : "expected"); });
   state.sx = fillSelect($("sx"), false, ["name", "status"], "expected");
   state.sy = fillSelect($("sy"), false, ["name", "status"], "v");
+  const lowBetter = METRICS.filter(m => m.better !== "high").map(m => m.key);
+  state.minKey = fillSelect($("minKey"), false, lowBetter, "prauc");
+  const unit = BY[state.minKey].unit === "pct" ? "%" : "";
+  $("minVal").placeholder = unit ? "any %" : "any";
+  renderCardKeys();
+}
+function renderCardKeys() {  // checkbox list of what each card shows
+  const box = $("cardKeys"); box.innerHTML = "";
+  for (const m of METRICS) {
+    if (m.key === "name" || m.key === "status") continue;
+    const lab = document.createElement("label");
+    const cb = document.createElement("input"); cb.type = "checkbox";
+    cb.checked = state.cardKeys.includes(m.key);
+    cb.onchange = () => {
+      state.cardKeys = cb.checked ? [...state.cardKeys, m.key] : state.cardKeys.filter(k => k !== m.key);
+      const order = METRICS.map(x => x.key);  // keep the catalog order on the card
+      state.cardKeys.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      render();
+    };
+    lab.append(cb, m.label); box.append(lab);
+  }
 }
 state.sorts.forEach((s, i) => {
   const sel = document.createElement("select");
@@ -330,8 +447,15 @@ for (const [k, s] of Object.entries(STATUS)) {
   statusBox.append(b);
 }
 const $ = id => document.getElementById(id);
-$("minAuc").oninput = e => { const v = parseFloat(e.target.value);
-  state.minAuc = Number.isFinite(v) ? v : null; render(); };
+$("minKey").onchange = e => { state.minKey = e.target.value;
+  $("minVal").placeholder = BY[state.minKey].unit === "pct" ? "any %" : "any"; render(); };
+$("minVal").oninput = e => { const v = parseFloat(e.target.value);
+  state.minVal = Number.isFinite(v) ? v : null; render(); };
+$("evalCut").onchange = e => {
+  const raw = parseFloat(e.target.value);
+  if (!Number.isFinite(raw)) { $("evalMsg").textContent = "Enter a cutoff between 0.5% and 100%."; return; }
+  setEval(Math.min(100, Math.max(0.5, Math.round(raw * 2) / 2)) / 100);
+};
 $("search").oninput = e => { state.q = e.target.value.trim().toLowerCase(); render(); };
 $("onlyPicked").onchange = e => { state.onlyPicked = e.target.checked; render(); };
 $("clearPicked").onclick = () => { state.picked.clear(); render(); };
@@ -351,9 +475,14 @@ $("pickFront").onclick = () => { frontier(visible()).forEach(m => state.picked.a
 // ---- logic
 function visible() {
   return MODELS.filter(m => state.statuses.has(m.status)
-    && (state.minAuc == null || (m.auc != null && m.auc >= state.minAuc))
+    && (state.minVal == null || passesMin(m))
     && (!state.q || m.name.toLowerCase().includes(state.q))
     && (!state.onlyPicked || state.picked.has(m.name)));
+}
+function passesMin(m) {  // the filter value is in the units shown (% for rates)
+  const x = BY[state.minKey], v = x && x.get(m);
+  if (v == null || !Number.isFinite(v)) return false;
+  return (x.unit === "pct" ? v * 100 : v) >= state.minVal - 1e-9;
 }
 function compare(a, b) {
   for (const s of state.sorts) {
@@ -431,7 +560,7 @@ function liftChart(m, ymax) {
     const x = L + c * pw;
     el("line", {x1: x, x2: x, y1: T - 2, y2: yv(0), stroke: "var(--ink)", "stroke-width": 1,
       "stroke-dasharray": "2 2", opacity: 0.55}, svg);
-    if (x - lastLabel >= 26) {  // skip labels that would overlap; hover shows them
+    if (x - lastLabel >= 20) {  // skip labels that would overlap; hover shows them
       el("text", {x, y: T - 4, "text-anchor": "middle"}, svg).textContent = pct(c);
       lastLabel = x;
     }
@@ -446,15 +575,10 @@ const statusChip = s => `<span class="chip s-${s}"><i></i>${STATUS[s].icon} ${ST
 function card(m, rank, ymax) {
   const d = document.createElement("article");
   d.className = "card"; d.id = "m-" + m.name;
-  const stats = [];
-  stats.push(["Avg reached", f1(avgReached(m)), AVG_HELP]);
-  for (const {c} of SCEN) stats.push([`Top ${pct(c)}`,
-    eventsAt(m, c) == null ? "–" : `${f0(eventsAt(m, c))} · ${f2x(liftAt(m, c))}`,
-    `Churners among the ${pct(c)} highest scores · lift versus the base rate`]);
-  stats.push(["AUC", f3(m.auc)], ["V", f3(m.v), "RankFit-V: size of rises, 1 = no rises"],
-    ["T", f3(m.t), "RankFit-T: how consistently bins are ordered, 1 = perfect order"],
-    ["Largest rise", m.max_bump_pp == null ? "–" : m.max_bump_pp ? `${m.max_bump_pp.toFixed(2)} pp` : "none",
-     "Largest increase in churn rate from one bin to the next, in percentage points"]);
+  const stats = state.cardKeys.filter(k => BY[k]).map(k => {
+    const x = BY[k];
+    return [x.short || x.label, x.fmt(x.get(m), m), typeof x.help === "function" ? x.help() : x.help];
+  });
   d.innerHTML = `<header><span class="rank">#${rank}</span><h3>${esc(m.name)}</h3>${statusChip(m.status)}</header>
     <div class="stats">${stats.map(([k, v, h]) => `<div${h ? ` title="${esc(h)}"` : ""}><span>${k}${h ? " ⓘ" : ""}</span><b>${v}</b></div>`).join("")}</div>
     <div class="reason" title="${esc(m.reason + (m.notes ? " | " + m.notes : ""))}">${esc(m.reason || (m.notes ? "Note: " + m.notes : ""))}</div>`;
@@ -727,6 +851,7 @@ function render() {
 }
 renderScenario();
 renderText();
+refreshMenus();
 render();
 </script>
 </body>
