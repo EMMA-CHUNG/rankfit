@@ -129,6 +129,7 @@ details summary { cursor: pointer; font-weight: 600; }
 <main>
 <h1 id="title"></h1>
 <p class="sub" id="sub"></p>
+<p class="panel err" id="popWarn" role="alert" hidden></p>
 
 <details class="panel" id="scenario" open>
   <summary>Where do campaigns stop?</summary>
@@ -171,6 +172,14 @@ details summary { cursor: pointer; font-weight: 600; }
     <div class="group seg"><button id="vCards" aria-pressed="true">Cards</button><button
       id="vTable" aria-pressed="false">Table</button></div>
   </div>
+  <div class="bar" style="margin-top:10px">
+    <div class="group"><span class="label">Recommend</span> top
+      <input type="number" id="recN" value="5" min="1" max="50" step="1" aria-label="Number of models to recommend">
+      within <input type="number" id="recTol" value="2" min="0" max="100" step="0.5"
+        aria-label="Tolerance, percent below the best avg churners reached"> % of the best avg churners reached
+      <button id="recBtn">Shortlist recommended</button></div>
+  </div>
+  <p class="note" id="recNote"></p>
 </section>
 
 <details class="panel" id="tradeoff" open>
@@ -292,9 +301,25 @@ function classMetrics() {
       "Share classified correctly. Misleading when churn is rare: predicting nobody churns scores high."),
   ];
 }
+// Stability: each model's rank by churners reached at every stop, among the models shown.
+let RANKS = new Map();
+function computeRanks(list) {
+  RANKS = new Map();
+  const usable = list.filter(m => m.curve);
+  const per = SCEN.map(({c}) => usable.map(m => eventsAt(m, c)));
+  usable.forEach((m, i) => {
+    const ranks = per.map(vals => 1 + vals.filter(v => v > vals[i]).length);
+    RANKS.set(m.name, {ranks, worst: Math.max(...ranks)});
+  });
+}
 function buildMetrics() {
   METRICS = [{key: "expected", label: "Avg churners reached", short: "Avg reached",
-    get: avgReached, fmt: f1, better: "high", help: () => AVG_HELP}];
+    get: avgReached, fmt: f1, better: "high", help: () => AVG_HELP},
+    {key: "worst", label: "Worst rank across stops (stability)", short: "Worst rank",
+      get: m => RANKS.get(m.name)?.worst ?? null, better: "low",
+      fmt: (v, m) => v == null ? "–" : `${v} (${RANKS.get(m.name).ranks.join(" / ")})`,
+      help: () => `Rank by churners reached at each stop (${SCEN.map(s => pct(s.c)).join(" / ")}) ` +
+        `among the models shown, and the worst of those. Low = stays competitive however far the team gets.`}];
   SCEN.forEach((s, i) => METRICS.push(
     {key: "ev" + i, label: `Churners in top ${pct(s.c)}`, short: `Top ${pct(s.c)}`,
       get: m => eventsAt(m, SCEN[i].c), fmt: f0, better: "high",
@@ -312,7 +337,7 @@ const state = {
   sorts: [{key: "expected", dir: "best"}, {key: "status", dir: "best"}, {key: "v", dir: "best"}],
   statuses: new Set(Object.keys(STATUS)), minKey: "prauc", minVal: null, q: "", onlyPicked: false,
   picked: new Set(), view: "cards", same: true, sx: "expected", sy: "v", beA: null, beB: null,
-  cardKeys: ["expected", "ev0", "ev1", "ppv", "sens", "f1", "prauc", "v", "bump"],
+  cardKeys: ["expected", "ev0", "ev1", "worst", "ppv", "f1", "prauc", "v", "t"],
 };
 
 // ---- header and "What the numbers mean" (rewritten whenever the scenario changes)
@@ -335,6 +360,11 @@ function renderText() {
     `, so it equals <code>${avgFormula()}</code>. It counts churners reached, not members contacted, and not churners saved.`,
     `<b>Top ${SCEN.map(s => pct(s.c)).join(" / ")}</b>: churners among that share of highest-scoring members, ` +
     `then the lift (how many times the overall churn rate those members have).`,
+    `<b>Worst rank</b> (stability): each model's rank by churners reached at every stop ` +
+    `(${SCEN.map(s => pct(s.c)).join(" / ")}) among the models shown, and the worst of them. ` +
+    `A low worst rank means the model stays competitive however far down the list the team gets.`,
+    `<b>Recommend</b>: keeps models within the tolerance of the best avg churners reached, then puts models ` +
+    `without an early rise first, then higher V, then higher T. It is a starting point, not a decision.`,
   `<b>At the classification cutoff (top ${pct(EVAL)})</b>, the top ${pct(EVAL)} of scores count as predicted churners ` +
   `and everyone else as predicted stayers. TP = predicted churners who churned, FP = predicted churners who stayed, ` +
   `FN = churners missed, TN = stayers correctly left out. ` +
@@ -447,6 +477,12 @@ for (const [k, s] of Object.entries(STATUS)) {
   statusBox.append(b);
 }
 const $ = id => document.getElementById(id);
+$("recBtn").onclick = () => {
+  const r = recommend();
+  state.picked = new Set(r.picks.map(m => m.name));
+  state.onlyPicked = true; $("onlyPicked").checked = true; render();
+};
+for (const id of ["recN", "recTol"]) $(id).oninput = () => { $("recNote").textContent = recText(); };
 $("minKey").onchange = e => { state.minKey = e.target.value;
   $("minVal").placeholder = BY[state.minKey].unit === "pct" ? "any %" : "any"; render(); };
 $("minVal").oninput = e => { const v = parseFloat(e.target.value);
@@ -473,11 +509,34 @@ for (const [id, key] of [["sx", "sx"], ["sy", "sy"]]) {
 $("pickFront").onclick = () => { frontier(visible()).forEach(m => state.picked.add(m.name)); render(); };
 
 // ---- logic
-function visible() {
+function visible(ignorePicked = false) {
   return MODELS.filter(m => state.statuses.has(m.status)
     && (state.minVal == null || passesMin(m))
     && (!state.q || m.name.toLowerCase().includes(state.q))
-    && (!state.onlyPicked || state.picked.has(m.name)));
+    && (ignorePicked || !state.onlyPicked || state.picked.has(m.name)));
+}
+// Recommended shortlist: keep models within a tolerance of the best avg churners
+// reached, then prefer no early rise (not flagged), higher V, higher T, more reached.
+function recommend() {
+  const n = Math.max(1, Math.round(+$("recN").value || 5));
+  const tol = Math.max(0, +$("recTol").value || 0) / 100;
+  const pool = visible(true).filter(m => m.curve && avgReached(m) != null);
+  if (!pool.length) return {picks: [], best: null, near: 0, n, tol};
+  const best = Math.max(...pool.map(avgReached));
+  const isNear = m => avgReached(m) >= best * (1 - tol) - 1e-9;
+  const order = (a, b) => (a.status === "flag") - (b.status === "flag")
+    || (b.v ?? -1) - (a.v ?? -1) || (b.t ?? -1) - (a.t ?? -1) || avgReached(b) - avgReached(a);
+  const near = pool.filter(isNear).sort(order);
+  const rest = pool.filter(m => !isNear(m)).sort((a, b) => avgReached(b) - avgReached(a));
+  return {picks: [...near, ...rest].slice(0, n), best, near: near.length, n, tol};
+}
+function recText() {
+  const r = recommend();
+  if (!r.picks.length) return "No usable models match the current filters.";
+  const fill = r.near < r.n ? ` Only ${r.near} are within the tolerance, so the rest are the next best by avg churners reached.` : "";
+  return `Rule: keep models within ${+(r.tol * 100).toFixed(1)}% of the best avg churners reached (${f1(r.best)}), ` +
+    `then put models without an early rise (not flagged) first, then higher V, then higher T. ` +
+    `Recommended now: ${r.picks.map(m => m.name).join(", ")}.${fill} Use it as a starting point and still open the charts.`;
 }
 function passesMin(m) {  // the filter value is in the units shown (% for rates)
   const x = BY[state.minKey], v = x && x.get(m);
@@ -833,10 +892,13 @@ function beChart(d1, d2, p, pStar, nameA, nameB, c1) {
 // ---- render
 function render() {
   hideTip();
-  const list = visible().sort(compare);
+  const list = visible();
+  computeRanks(list);
+  list.sort(compare);
   lastList = list;
   renderBreakeven(list);
   $("nPicked").textContent = state.picked.size;
+  $("recNote").textContent = recText();
   $("count").textContent = `Showing ${list.length} of ${MODELS.length} models, sorted by ` +
     state.sorts.filter(s => s.key).map(s => `${BY[s.key].label.replace(/ \(.*\)/, "")} (${s.dir})`).join(", then ");
   scatter(list);
@@ -849,6 +911,19 @@ function render() {
     list.forEach((m, i) => cards.append(card(m, i + 1, ymax)));
   } else table(list);
 }
+// Models must be scored on the same members for counts to be comparable.
+(() => {
+  const usable = MODELS.filter(m => m.curve);
+  const ns = usable.map(m => m.n), ts = usable.map(m => m.total);
+  if (new Set(ns).size > 1 || new Set(ts).size > 1) {
+    const span = v => { const lo = Math.min(...v), hi = Math.max(...v);
+      return lo === hi ? lo.toLocaleString() : `${lo.toLocaleString()}–${hi.toLocaleString()}`; };
+    $("popWarn").textContent = `These models were not scored on the same validation set: members ${span(ns)}, ` +
+      `churners ${span(ts)}. Churner counts and avg churners reached are not comparable across them. ` +
+      `Compare rates such as PPV and sensitivity, or rebuild the gallery on one shared set.`;
+    $("popWarn").hidden = false;
+  }
+})();
 renderScenario();
 renderText();
 refreshMenus();

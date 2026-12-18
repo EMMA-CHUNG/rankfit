@@ -141,7 +141,15 @@ def gallery_report(
             model["prauc"] = _number(pr_auc)
         models.append(model)
 
-    first = next((m for m in models if m["curve"]), None)
+    usable = [m for m in models if m["curve"]]
+    if len({(m["n"], m["total"]) for m in usable}) > 1:
+        warnings.warn(
+            "Models have different numbers of members or events, so they were not "
+            "scored on the same validation set. Event counts are not comparable "
+            "across them; compare rates instead or rebuild on one shared set.",
+            stacklevel=2,
+        )
+    first = usable[0] if usable else None
     meta = {
         "title": title,
         "n_bins": n_bins,
@@ -166,9 +174,16 @@ def gallery_report(
 
 
 def demo_charts(n_models=100, members=10_000, churn=0.02, seed=7):
-    """Synthetic decile profiles, sampled with noise. Not real models."""
+    """Synthetic models that rank one shared validation set. Not real models.
+
+    Every model scores the same members with the same outcomes, as competing
+    models on one validation cohort would. Each model's ranking follows a
+    decile profile with sampling noise.
+    """
     rng = np.random.default_rng(seed)
     per_bin = members // 10
+    y = (rng.random(members) < churn).astype(int)  # one shared outcome vector
+    churners, stayers = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
     charts = {}
     for k in range(n_models):
         steep = rng.uniform(0.15, 0.55)
@@ -182,15 +197,25 @@ def demo_charts(n_models=100, members=10_000, churn=0.02, seed=7):
             profile[[4, 5]] = profile[[5, 4]] * [1.0, 1.25]
         elif kind == 8:  # weak, nearly flat model
             profile = 1 + 0.15 * np.exp(-0.3 * np.arange(10))
-        rates = profile / profile.mean() * churn
-        counts = rng.binomial(per_bin, np.clip(rates, 0, 1))
-        y = np.zeros(members, dtype=int)
-        for b, count in enumerate(counts):
-            y[b * per_bin + rng.choice(per_bin, count, replace=False)] = 1
-        scores = np.arange(members, 0, -1, dtype=float)
+        # How this model spreads the shared churners over its deciles.
+        counts = rng.multinomial(len(churners), profile / profile.sum())
+        while counts.max() > per_bin:  # keep every decile within its size
+            over = counts.argmax()
+            counts[over] -= 1
+            counts[counts.argmin()] += 1
+        c_order, s_order = rng.permutation(churners), rng.permutation(stayers)
+        ranked, ci, si = [], 0, 0
+        for count in counts:
+            members_in_bin = np.concatenate(
+                [c_order[ci : ci + count], s_order[si : si + per_bin - count]]
+            )
+            ranked.append(rng.permutation(members_in_bin))
+            ci, si = ci + count, si + per_bin - count
+        scores = np.empty(members, dtype=float)
+        scores[np.concatenate(ranked)] = np.arange(members, 0, -1)
         charts[f"M{k:03d}"] = (scores, y)
-    scores, y = charts["M099"]
-    charts["M099"] = (scores[::-1].copy(), y)  # reversed score direction
+    scores, _ = charts["M099"]
+    charts["M099"] = (-scores, y)  # reversed score direction
     return charts
 
 
