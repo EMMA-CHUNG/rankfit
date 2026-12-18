@@ -542,10 +542,46 @@ function recommend() {
     || (b.v ?? -1) - (a.v ?? -1) || (b.t ?? -1) - (a.t ?? -1) || avgReached(b) - avgReached(a);
   // Recommended = inside the tolerance. Alternatives (next best by avg churners
   // reached) only fill the requested count and are labeled as such.
-  const picks = pool.filter(isNear).sort(order).slice(0, n);
+  const near = pool.filter(isNear).sort(order);  // every qualifying model, before the Top N cut
+  const picks = near.slice(0, n);
   const alts = pool.filter(m => !picks.includes(m))
     .sort((a, b) => avgReached(b) - avgReached(a)).slice(0, Math.max(0, n - picks.length));
-  return {picks, alts, best, n, tol};
+  const bestModel = pool.reduce((a, b) => avgReached(b) > avgReached(a) ? b : a);
+  return {picks, alts, near, best, bestModel, n, tol};
+}
+// With two stops, which model the rule recommends at every share stopping at the first stop.
+function recommendationPath() {
+  if (SCEN.length !== 2) return null;
+  const saved = SCEN.map(s => s.w), path = [];
+  for (let i = 0; i <= 1000; i++) {
+    const p = i / 1000;
+    SCEN[0].w = p; SCEN[1].w = 1 - p;
+    const top = recommend().picks[0];
+    const name = top ? top.name : "–";
+    if (!path.length || path[path.length - 1].name !== name) path.push({name, from: p, to: p});
+    else path[path.length - 1].to = p;
+  }
+  SCEN.forEach((s, i) => { s.w = saved[i]; });
+  return path;
+}
+function whyText(m, r) {
+  const b = r.bestModel, share = avgReached(m) / r.best;
+  const parts = [];
+  if (b === m) parts.push(`${esc(m.name)} has the highest avg churners reached (${f1(avgReached(m))}).`);
+  else {
+    parts.push(`${esc(m.name)} reaches ${(share * 100).toFixed(2)}% of the best avg churners reached ` +
+      `(${esc(b.name)}, ${f1(r.best)}), inside the ${+(r.tol * 100).toFixed(1)}% tolerance.`);
+    const why = [];
+    if (b.status === "flag" && m.status !== "flag") why.push(`${esc(b.name)} has an early rise and ${esc(m.name)} does not`);
+    else {
+      if ((m.v ?? -1) > (b.v ?? -1)) why.push(`higher RankFit-V (${f3(m.v)} vs ${f3(b.v)})`);
+      if ((m.t ?? -1) > (b.t ?? -1)) why.push(`higher RankFit-T (${f3(m.t)} vs ${f3(b.t)})`);
+    }
+    if (why.length) parts.push(`It is preferred because of ${why.join(" and ")}.`);
+  }
+  const rk = RANKS.get(m.name);
+  if (rk && SCEN.length > 1) parts.push(`It ranks in the top ${rk.worst} at ${SCEN.length === 2 ? "both" : "all " + SCEN.length} stops.`);
+  return parts.join(" ");
 }
 let REC = {picks: [], alts: []};
 const recRole = m => REC.picks.includes(m) ? "rec" : REC.alts.includes(m) ? "alt" : null;
@@ -578,7 +614,9 @@ function beLine(A, B) {  // break-even sentence for two models, two stops
 function renderRecPanel() {
   const box = $("recPanel"), r = REC;
   if (!r.picks.length) { box.innerHTML = `<p class="note">No usable models match the current filters.</p>`; return; }
-  const m = r.picks[0], rk = RANKS.get(m.name), runner = r.picks[1];
+  const m = r.picks[0], rk = RANKS.get(m.name), runner = r.near[1];
+  const path = recommendationPath();
+  const pathText = path ? path.map(s => `${sharePct(s.from)}–${sharePct(s.to)}: <b>${esc(s.name)}</b>`).join(" · ") : "";
   const stops = SCEN.map(s => `top ${pct(s.c)}: ${f0(eventsAt(m, s.c))}`).join(" · ");
   box.innerHTML = `<span class="label">Recommended model</span>
     <h2>${esc(m.name)} ${statusChip(m.status)}</h2>
@@ -587,9 +625,16 @@ function renderRecPanel() {
       <li>Churners reached at ${stops}</li>
       <li>Ranking: ${rankingVerdict(m)}</li>
       ${rk ? `<li>Stability: worst rank ${rk.worst} across stops (${rk.ranks.join(" / ")})</li>` : ""}
-      ${runner ? `<li>Runner-up within the tolerance: <b>${esc(runner.name)}</b> (${f1(avgReached(runner))}). ${beLine(m, runner)}</li>`
+      ${runner ? `<li>Runner-up within the tolerance: <b>${esc(runner.name)}</b> (${f1(avgReached(runner))}). ` +
+          (beLine(m, runner).startsWith("Break-even at ")
+            ? `Capture break-even (equal avg churners reached): ${beLine(m, runner).slice("Break-even at ".length)}`
+            : `No capture break-even: ${beLine(m, runner)}`) + `</li>`
         : `<li>No other model is within ${+(r.tol * 100).toFixed(1)}% of the best.</li>`}
+      ${path ? `<li>Recommended model by share of campaigns stopping at the top ${pct(SCEN[0].c)}: ${pathText}. ` +
+          `These switch points can differ from the capture break-even, because the rule accepts up to ` +
+          `${+(r.tol * 100).toFixed(1)}% fewer churners for an early-rise-free, higher-V, higher-T ranking.</li>` : ""}
     </ul>
+    <p><b>Why ${esc(m.name)}?</b> ${whyText(m, r)}</p>
     <div class="bar"><button id="recOpen">Open ${esc(m.name)}'s chart</button>
       ${runner && SCEN.length === 2 ? `<button id="recCompare">Compare with ${esc(runner.name)}</button>` : ""}</div>
     <p class="note">From the rule under Sort by and the settings on this page. Confirm the choice on a later cohort before deploying.</p>`;
