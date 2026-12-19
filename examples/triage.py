@@ -1,4 +1,4 @@
-"""Run with NumPy and pandas. Optional: --verify with RankFit 0.5.0 installed."""
+"""Run with NumPy and pandas. Optional: --verify with RankFit 0.5.1 installed."""
 import sys
 import numpy as np
 import pandas as pd

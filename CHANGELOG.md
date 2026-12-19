@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.1] - 2026-12-19
 
 - Gallery cards show churners reached, precision and F1 in a small table
   with one column per campaign stop, and a one-line plain-language reason,

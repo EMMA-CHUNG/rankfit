@@ -4,7 +4,7 @@ Screen lift charts in batches and open the ones that need attention first.
 Supply held-out scores (higher means more likely) and binary outcomes.
 
 
-## Install RankFit 0.5.0
+## Install RankFit 0.5.1
 
 ```sh
 python -m pip install rankfit
