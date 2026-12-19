@@ -74,8 +74,14 @@ button[aria-pressed=true] { background: var(--hl); border-color: var(--accent); 
 .stats div { display: flex; flex-direction: column; }
 .stats span { color: var(--ink-2); font-size: 11px; }
 .stats b { font-size: 13px; font-weight: 600; }
-.reason { color: var(--ink-2); font-size: 12px; min-height: 1.4em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stops { width: 100%; border-collapse: collapse; margin: 8px 0 2px; font-size: 12px;
+  font-variant-numeric: tabular-nums; }
+.stops th { color: var(--ink-2); font-weight: 400; font-size: 11px; text-align: right; padding: 1px 4px; }
+.stops th:first-child, .stops td:first-child { text-align: left; padding-left: 0; }
+.stops td { text-align: right; padding: 1px 4px; font-weight: 600; font-size: 13px; }
+.stops td:first-child { color: var(--ink-2); font-weight: 400; font-size: 12px; }
+.reason { color: var(--ink-2); font-size: 12px; min-height: 2.8em; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pick { display: flex; align-items: center; gap: 4px; font-size: 12px;
   color: var(--ink-2); cursor: pointer; }
 svg text { fill: var(--ink-2); font-size: 10px; }
@@ -289,12 +295,14 @@ const FAMILIES = [
     help: c => `Churners among the ${pct(c)} highest scores.`},
   {fam: "lift", name: "Lift in top", short: "Lift", f: (m, c) => liftAt(m, c), fmt: f2x, unit: "num",
     help: c => `How many times the overall churn rate the top ${pct(c)} has.`},
-  {fam: "lost", name: "Churners lost to ordering at top", short: "Lost", better: "low", unit: "num",
+  {fam: "lost", name: "Potential additional churners at top", short: "Potential extra", better: "low", unit: "num",
     f: (m, c) => orderLoss(m, c)?.lost ?? null,
     fmtAt: (v, m, c) => { if (v == null) return "–"; const o = orderLoss(m, c);
       return v > 0 && o.crossing ? `${f0(v)} (bar ${o.outBar} > ${o.inBar})` : f0(v); },
-    help: c => `Churners the top ${pct(c)} would gain if the highest-churn bars came first, on the bars shown. ` +
-      `0 = no bar below the cutoff beats one above it. "–" means the stop is not on a bar boundary: ` +
+    help: c => `Extra churners the top ${pct(c)} would have held if the highest-churn bars came first, on the bars shown. ` +
+      `0 = no bar below the cutoff beats one above it. Calculated from the observed outcomes in this data, so ` +
+      `reordering is not guaranteed to recover them in future campaigns. Use it to size a ranking problem, ` +
+      `not to compare models. "–" means the stop is not on a bar boundary: ` +
       `choose more bars per chart (for example 20 for a 5% stop). Small numbers can be chance.`},
   {fam: "ppv", name: "PPV (precision) at top", short: "PPV", f: onCm(c => ratio(c.tp, c.tp + c.fp)), fmt: fpc, unit: "pct",
     help: c => `Share of the top ${pct(c)} who churned: TP ÷ (TP + FP).`},
@@ -384,7 +392,7 @@ function buildMetrics() {
 }
 
 // ---- state (defaults from the report; a viewer's own changes are remembered below)
-const DEFAULT_CARDS = META.card_metrics || ["expected", "ev", "lost", "ppv", "f1", "auc", "prauc", "v", "t"];
+const DEFAULT_CARDS = META.card_metrics || ["expected", "ev", "ppv", "f1", "auc", "prauc", "v", "t"];
 const state = {
   sorts: [{key: "expected", dir: "best"}, {key: "status", dir: "best"}, {key: "v", dir: "best"}],
   statuses: new Set(Object.keys(STATUS)), minKey: "prauc", minVal: null, q: "", onlyPicked: false,
@@ -493,7 +501,7 @@ function refreshMenus() {
 // Card choices are metric types: a per-stop type (PPV, F1, ...) shows one value per stop.
 function cardChoices() {
   return [BY.expected, BY.worst,
-    ...FAMILIES.map(F => ({key: F.fam, label: F.name.replace(/ at top$| in top$/, "").replace("Churners", "Churners reached") + " at each stop"})),
+    ...FAMILIES.map(F => ({key: F.fam, label: F.name.replace(/ at top$| in top$/, "").replace(/^Churners$/, "Churners reached") + " at each stop"})),
     ...STATIC.filter(m => m.key !== "name" && m.key !== "status")];
 }
 function renderCardKeys() {  // checkbox list of what each card shows
@@ -851,19 +859,39 @@ function liftChart(m, ymax) {
 }
 
 // ---- cards
+// One plain-language line per card; the detailed reason stays in the tooltip and the table.
+function cardReason(m) {
+  if (!m.bins.length) return m.reason || (m.notes ? "Note: " + m.notes : "");
+  const r = m.first_rise, unit = META.n_bins === 10 ? "decile" : "bin";
+  if (!r) return "Churn rate never rises from one " + unit + " to the next.";
+  const step = `Churn rate rises from ${unit} ${r} to ${r + 1}`;
+  const deepest = Math.max(...SCEN.map(s => s.c)), k = deepest * META.n_bins;
+  if (m.status === "ok") return `${step}, but by less than the minimum rise.`;
+  if (m.status === "flag") return `${step}, at the top of the list. Open the chart.`;
+  if (r > k + 1e-9) return `${step}, outside planned outreach capacity (top ${pct(deepest)}).`;
+  return `${step}, within the top ${pct(deepest)} the team may call.`;
+}
 const statusChip = s => `<span class="chip s-${s}"><i></i>${STATUS[s].icon} ${STATUS[s].label}</span>`;
 function card(m, rank, ymax) {
   const d = document.createElement("article");
   d.className = "card"; d.id = "m-" + m.name;
   const swap = k => state.bars !== META.n_bins && (k === "v" || k === "t") ? k + "bar" : k;
-  const keys = state.cardKeys.flatMap(k => FAM[k] ? points().map(p => `${k}@${p.id}`) : [swap(k)]);
-  const stats = keys.filter(k => BY[k]).map(k => {
+  const pts = [...points()].sort((a, b) => a.c - b.c), fams = state.cardKeys.filter(k => FAM[k]);
+  const rowName = {ev: "Churners reached", ppv: "Precision (PPV)", lost: "Potential extra churners"};
+  const stopTable = !fams.length || !pts.length ? "" : `<table class="stops"><thead><tr><th></th>${pts.map(p =>
+    `<th${p.extra ? ' title="Extra cutoff, not a campaign stop"' : ""}>Top ${pct(p.c)}${p.extra ? "*" : ""}</th>`).join("")}</tr></thead><tbody>${fams.map(f => {
+    const F = FAM[f], first = BY[`${f}@${pts[0].id}`];
+    return `<tr title="${esc(first.help)}"><td>${esc(rowName[f] || F.short)} ⓘ</td>${pts.map(p => {
+      const x = BY[`${f}@${p.id}`]; return `<td>${x.fmt(x.get(m), m)}</td>`; }).join("")}</tr>`;
+  }).join("")}</tbody></table>`;
+  const stats = state.cardKeys.filter(k => !FAM[k]).map(swap).filter(k => BY[k]).map(k => {
     const x = BY[k];
     return [x.short || x.label, x.fmt(x.get(m), m), typeof x.help === "function" ? x.help() : x.help];
   });
   d.innerHTML = `<header><span class="rank">#${rank}</span><h3>${esc(m.name)}</h3>${recRole(m) === "rec" ? `<span class="chip rec" title="Within the tolerance of the best avg churners reached">★ Recommended</span>` : recRole(m) === "alt" ? `<span class="chip alt" title="Outside the tolerance; fills the requested count">Alternative</span>` : ""}${statusChip(m.status)}</header>
+    ${stopTable}
     <div class="stats">${stats.map(([k, v, h]) => `<div${h ? ` title="${esc(h)}"` : ""}><span>${k}${h ? " ⓘ" : ""}</span><b>${v}</b></div>`).join("")}</div>
-    <div class="reason" title="${esc(m.reason + (m.notes ? " | " + m.notes : ""))}">${esc(m.reason || (m.notes ? "Note: " + m.notes : ""))}</div>`;
+    <div class="reason" title="${esc(m.reason + (m.notes ? " | " + m.notes : ""))}">${esc(cardReason(m))}</div>`;
   if (m.bins.length) d.append(liftChart(m, ymax));
   const lab = document.createElement("label"); lab.className = "pick";
   const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = state.picked.has(m.name);

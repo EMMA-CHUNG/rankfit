@@ -84,8 +84,9 @@ gallery_report(charts, "gallery.html", capacity_weights={0.10: 0.30, 0.20: 0.70}
 
 In the page, set where campaigns stop and how often, then sort, filter
 and compare. It shows churners reached and a recommended model, the
-break-even between two models, churners lost to ordering at each stop,
-classification metrics at every stop, and charts of 10 to 100 bars.
+break-even between two models, classification metrics at every stop,
+potential additional churners from better ordering (off the cards by
+default), and charts of 10 to 100 bars.
 `python examples/gallery.py` builds a demo with 100 synthetic models.
 Every model must be scored on the same members in the same row order;
 the gallery warns when they are not.

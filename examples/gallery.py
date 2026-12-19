@@ -93,7 +93,10 @@ def gallery_report(
 
     card_metrics sets what each card shows by default, for example
     ["expected", "ppv", "f1", "auc", "v", "t"]. Per-stop types (ev, lift, lost,
-    ppv, npv, sens, spec, f1, bacc, mcc, acc) show one value at every campaign stop.
+    ppv, npv, sens, spec, f1, bacc, mcc, acc) show one value at every campaign stop,
+    in a small table with one column per stop. "lost" (potential additional
+    churners) is off by default; it sizes a ranking problem from observed
+    outcomes and is not meant for comparing models.
     extra_cutoff adds one more cutoff, such as 0.05, for the per-stop metrics
     without making it a campaign stop. Viewers can change both in the page,
     and their browser remembers their choices.

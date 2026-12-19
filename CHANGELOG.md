@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+- Gallery cards show churners reached, precision and F1 in a small table
+  with one column per campaign stop, and a one-line plain-language reason,
+  such as "Churn rate rises from decile 5 to 6, outside planned outreach
+  capacity (top 20%)". The detailed reason stays in the tooltip.
+- "Churners lost to ordering" is renamed "Potential additional churners"
+  and is no longer on the cards by default. It remains in the table view,
+  the sort and filter menus and the Card metrics menu, with a note that
+  it comes from observed outcomes and is not for comparing models.
+
 ## [0.5.0] - 2026-12-18
 
 - Added `examples/gallery.py`: an interactive HTML gallery of every model's
